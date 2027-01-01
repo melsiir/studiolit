@@ -38,6 +38,7 @@ data class BrowserUiState(
     val hasError: Boolean = false,
     val errorMessage: String = "",
     val consoleErrors: List<String> = emptyList(),
+    val pageHealthInfo: String = "",
 )
 
 class StudioLiteViewModel(

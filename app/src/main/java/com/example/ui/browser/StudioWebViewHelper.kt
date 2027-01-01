@@ -1,8 +1,9 @@
-// Configures Android WebView for Google AI Studio with low-data scripts and low-light dark CSS.
+// Configures Android WebView for Google AI Studio with reliable mobile rendering and optional low-data scripts.
 package com.example.ui.browser
 
 import android.annotation.SuppressLint
-import android.os.Build
+import android.graphics.Color
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -10,7 +11,13 @@ import com.example.data.model.AppSettings
 
 object StudioWebViewHelper {
     @SuppressLint("SetJavaScriptEnabled")
-    fun configure(webView: WebView) {
+    fun configure(webView: WebView, darkMode: Boolean) {
+        webView.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        webView.setBackgroundColor(if (darkMode) Color.parseColor("#131314") else Color.WHITE)
+
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, true)
@@ -22,7 +29,7 @@ object StudioWebViewHelper {
             cacheMode = WebSettings.LOAD_DEFAULT
             loadsImagesAutomatically = true
             useWideViewPort = true
-            loadWithOverviewMode = true
+            loadWithOverviewMode = false
             builtInZoomControls = true
             displayZoomControls = false
             setSupportZoom(true)
@@ -38,44 +45,34 @@ object StudioWebViewHelper {
                 .replace("; wv", "")
                 .replace(Regex("Version/\\d+\\.\\d+ "), "")
         }
-        webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         webView.isVerticalScrollBarEnabled = false
         webView.isHorizontalScrollBarEnabled = false
     }
 
-    @Suppress("DEPRECATION")
     fun applyDarkMode(webView: WebView, darkMode: Boolean) {
-        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.Q..Build.VERSION_CODES.S_V2) {
-            webView.settings.forceDark = if (darkMode) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
-        }
-        val js = if (darkMode) {
-            """
-            (function() {
-              try {
-                var id = 'studiolite-dark-style';
-                if (!document.getElementById(id)) {
-                  var el = document.createElement('style');
-                  el.id = id;
-                  el.textContent = 'html { color-scheme: dark !important; }';
-                  (document.head || document.documentElement).appendChild(el);
-                }
-              } catch (e) {}
-            })();
-            """.trimIndent()
-        } else {
-            """
+        // Keep WebView backing color aligned with theme; let AI Studio manage its own page palette
+        // so forced color-scheme overrides never hide text or break Angular overlays.
+        webView.setBackgroundColor(if (darkMode) Color.parseColor("#131314") else Color.WHITE)
+        val js = """
             (function() {
               try {
                 var el = document.getElementById('studiolite-dark-style');
                 if (el) el.remove();
               } catch (e) {}
             })();
-            """.trimIndent()
-        }
+        """.trimIndent()
         webView.evaluateJavascript(js, null)
     }
 
     fun injectOptimizationScript(webView: WebView, settings: AppSettings) {
+        // Do not mutate the DOM when no optimization toggles are active.
+        if (!settings.blockHeavyMedia && !settings.blockNonEssentialFonts && !settings.blockAppPreview) {
+            webView.evaluateJavascript(
+                "(function(){try{var s=document.getElementById('studiolite-lite-css');if(s)s.remove();}catch(e){}})();",
+                null,
+            )
+            return
+        }
         val disableVideos = if (settings.blockHeavyMedia) {
             "document.querySelectorAll('video').forEach(function(v){v.pause();v.preload='none';v.removeAttribute('autoplay');});"
         } else {
@@ -111,5 +108,24 @@ object StudioWebViewHelper {
             })();
         """.trimIndent()
         webView.evaluateJavascript(js, null)
+    }
+
+    fun inspectPageHealth(webView: WebView, onResult: (String) -> Unit) {
+        val js = """
+            (function() {
+              try {
+                var textLen = (document.body && document.body.innerText) ? document.body.innerText.trim().length : 0;
+                var h = document.body ? document.body.scrollHeight : 0;
+                var m = navigator.userAgent.match(/Chrome\/[\d.]+/);
+                var ver = m ? m[0] : 'WebView';
+                return ver + ' • text:' + textLen + ' chars • height:' + h + 'px';
+              } catch (e) {
+                return 'inspect failed';
+              }
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(js) { raw ->
+            onResult(raw?.trim('"').orEmpty())
+        }
     }
 }

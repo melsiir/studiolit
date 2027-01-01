@@ -1,9 +1,11 @@
 // Displays the dedicated Google AI Studio WebView with Safari-inspired toolbar, live savings badge, shortcuts sheet, and offline card.
 package com.example.ui.browser
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -35,8 +37,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -50,6 +54,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -78,6 +83,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -125,6 +131,7 @@ fun BrowserScreen(
     var showShortcuts by remember { mutableStateOf(false) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val ext = LocalStudioColors.current
+    val context = LocalContext.current
 
     // Zero-permission SAF pickers for uploading reference files (PDFs, images, code, audio, video).
     val singleFileLauncher = rememberLauncherForActivityResult(
@@ -151,6 +158,16 @@ fun BrowserScreen(
 
     LaunchedEffect(settings.blockHeavyMedia, settings.blockNonEssentialFonts, settings.blockAppPreview) {
         webViewRef?.let { StudioWebViewHelper.injectOptimizationScript(it, settings) }
+    }
+
+    LaunchedEffect(showShortcuts) {
+        if (showShortcuts) {
+            webViewRef?.let { wv ->
+                StudioWebViewHelper.inspectPageHealth(wv) { info ->
+                    onUpdateState { it.copy(pageHealthInfo = info) }
+                }
+            }
+        }
     }
 
     LaunchedEffect(pendingUrl) {
@@ -310,7 +327,7 @@ fun BrowserScreen(
                     modifier = Modifier.fillMaxSize(),
                     factory = { context ->
                         WebView(context).apply {
-                            StudioWebViewHelper.configure(this)
+                            StudioWebViewHelper.configure(this, settings.darkMode)
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     onUpdateState { state ->
@@ -399,9 +416,13 @@ fun BrowserScreen(
                                     )
                                 }
                                 view?.let {
+                                    CookieManager.getInstance().flush()
                                     val latestSettings = proxyEngine.currentSettings
                                     StudioWebViewHelper.applyDarkMode(it, latestSettings.darkMode)
                                     StudioWebViewHelper.injectOptimizationScript(it, latestSettings)
+                                    StudioWebViewHelper.inspectPageHealth(it) { info ->
+                                        onUpdateState { state -> state.copy(pageHealthInfo = info) }
+                                    }
                                 }
                             }
 
@@ -552,6 +573,7 @@ fun BrowserScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 28.dp),
             ) {
@@ -656,6 +678,24 @@ fun BrowserScreen(
                     )
                     IosInsetDivider()
                     IosActionRow(
+                        title = "Open in System Browser",
+                        subtitle = "Compare this page in Chrome",
+                        icon = Icons.Rounded.OpenInBrowser,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        iconContainer = MaterialTheme.colorScheme.primaryContainer,
+                        onClick = {
+                            showShortcuts = false
+                            val safeUri = runCatching { Uri.parse(browserState.currentUrl) }.getOrNull()
+                            if (safeUri != null && (safeUri.scheme == "https" || safeUri.scheme == "http")) {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, safeUri))
+                                }
+                            }
+                        },
+                        testTag = "sheet_open_external_browser",
+                    )
+                    IosInsetDivider()
+                    IosActionRow(
                         title = "Live Traffic & Savings",
                         subtitle = "${summary.blockedCount} blocked • ${summary.cachedCount} cache hits",
                         trailingText = Formatters.formatBytes(summary.totalSavedBytes),
@@ -670,16 +710,42 @@ fun BrowserScreen(
                     )
                 }
 
-                if (browserState.consoleErrors.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    IosGroupedCard {
-                        Column(modifier = Modifier.padding(14.dp)) {
+                Spacer(Modifier.height(12.dp))
+                IosGroupedCard {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "Page Diagnostics",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "URL: ${browserState.currentUrl.substringBefore('?')}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (browserState.pageHealthInfo.isNotBlank()) {
+                            Text(
+                                text = browserState.pageHealthInfo,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.cacheAccent,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        if (browserState.consoleErrors.isEmpty()) {
+                            Text(
+                                text = "No JS console errors reported.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.savingsAccent,
+                            )
+                        } else {
                             Text(
                                 text = "Recent Page Errors (${browserState.consoleErrors.size})",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = ext.blockedAccent,
                             )
-                            Spacer(Modifier.height(6.dp))
                             browserState.consoleErrors.forEach { err ->
                                 Text(
                                     text = "• $err",
