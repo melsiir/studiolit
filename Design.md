@@ -8,19 +8,21 @@ StudioLite is a lightweight, data-saving Android browser crafted specifically fo
 
 ### 1. Dedicated Google AI Studio Browser (`Browse` view)
 - Full-bleed edge-to-edge hardware-accelerated Android `WebView` defaulting to `https://aistudio.google.com/` (~90%+ viewport height).
-- **Floating Safari Bottom Capsule** (`SafariBottomBar`): replaces separate top and bottom chrome on phones with one translucent, rounded capsule floating above the system gesture bar. Includes Back, Privacy Shield button (opens **Traffic & Savings**), host pill (opens the **Page Menu** sheet), animated green `↓saved` badge, and Reload/Stop.
-- **Scroll-to-Collapse & IME Auto-Hide**: scrolling down shrinks the capsule into a slim domain pill using damped springs (`Spring.DampingRatioNoBouncy`); tapping it restores the full bar. Automatically hides when the keyboard is open for distraction-free prompting.
+- **Docked Safari Bottom Capsule** (`SafariBottomBar`): replaces separate top and bottom chrome on phones with one fixed-height rounded capsule docked cleanly below the WebView above the system gesture bar (so it never overlaps AI Studio's bottom toolbar). Includes Back, Privacy Shield button (opens **Traffic & Savings**), host pill (opens the **Page Menu** sheet), animated green `↓saved` badge, and Reload/Stop.
+- **Scroll-to-Collapse & Instant IME Auto-Hide**: scrolling down smoothly scales the capsule on the GPU without resizing the WebView mid-scroll; tapping it restores the full bar. Root `imePadding()` resizes the WebView smoothly with the keyboard while hiding the capsule immediately with zero fighting height animations.
 - Subtle `2.dp` animated loading progress hairline directly under the status bar.
-- **Safari-Style Page Menu Sheet**: tapping the host pill opens a scrollable bottom sheet with 4 quick tiles (Back, Forward, Dark/Light Mode, Reload), Data Saver segmented selector (`Off` / `Balanced` / `Ultra`), Privacy & Traffic Report row, Disable App Preview toggle, Optimization Settings row, AI Studio Shortcuts, Clear WebView Cache & Reload, Open in System Browser, and live **Page Diagnostics** (`Chrome` version, rendered text length, document height, and console errors).
+- **Safari-Style Page Menu Sheet**: tapping the host pill opens a scrollable bottom sheet with 4 quick tiles (Back, Forward, Dark/Light Mode, Reload), Data Saver segmented selector (`Off` / `Balanced` / `Ultra`), Privacy & Traffic Report row, Disable App Preview toggle, Optimization Settings row, AI Studio Shortcuts, Clear WebView Cache & Reload, Open in System Browser, and selectable/copyable **Page Diagnostics** (`Chrome` version, rendered text length, document height, iframe count, and console errors).
 - OAuth-safe passthrough: Google Sign-In (`accounts.google.com`), OAuth endpoints, POST requests, and live Gemini streaming RPCs bypass custom proxy interception so authentication and generation always work reliably.
-- Resilient offline/error overlay displaying a custom shield illustration and one-tap retry, plus `onRenderProcessGone` crash recovery.
+- Resilient offline/error overlay displaying a custom shield illustration and one-tap retry, `onPause`/`onResume` surface repaint recovery when returning from other apps, and `onRenderProcessGone` crash recovery.
 - Zero-permission **File Upload Support** via Android's Storage Access Framework (`OpenDocument` / `OpenMultipleDocuments`), supporting single and multi-file reference uploads (PDFs, images, code, text, audio, video) with MIME filtering and safe callback cancellation.
+- **Microphone Permission Support** (`RECORD_AUDIO`, optional hardware feature): handles runtime permission prompts when Google AI Studio (`https://*.google.com`) requests audio capture, granting only `RESOURCE_AUDIO_CAPTURE` and denying untrusted origins.
 - Theme-aware WebView surface backing with `FORCE_DARK_ON` support and DOM optimization scripts injected only when active data-saver toggles require them.
 
 ### 2. Real-Time Traffic Compression & Optimization Engine
-Implemented via `WebViewClient.shouldInterceptRequest` backed by a tuned `OkHttpClient` with a **50 MB disk HTTP cache** and explicit gzip header inspection:
-- **Gzip Wire Compression**: Requests static assets (`.js`, `.css`, `.svg`, `.json`, `.woff2`, fonts, images) with `Accept-Encoding: gzip`, comparing true compressed wire bytes (`rawEncodedBytes`) against uncompressed payload bytes (`deliveredBytes`).
-- **Disk Cache Acceleration**: Caches immutable static bundles locally. Repeat loads consume **0 bytes** of mobile data and appear as `CACHED` hits.
+Implemented via `WebViewClient.shouldInterceptRequest` backed by a tuned `OkHttpClient` (`maxRequests = 96`, `maxRequestsPerHost = 24`, `ConnectionPool(16, 5m)`, **50 MB disk HTTP cache**) and explicit gzip header inspection:
+- **Native Chromium Script Passthrough**: JavaScript (`.js`, `.mjs`, `/_/js/`, `Sec-Fetch-Dest: script`), Web Workers, and WASM bypass OkHttp (after ad/tracker/App Preview blocking still runs) so Chromium uses native **Brotli (`br`)**, **HTTP/3 (QUIC)**, and persistent **V8 compiled bytecode caching**.
+- **Gzip Wire Compression**: Requests cacheable static assets (`.css`, `.svg`, `.woff2`, fonts, images) via OkHttp, comparing true compressed wire bytes (`rawEncodedBytes`) against uncompressed payload bytes (`deliveredBytes`).
+- **Disk Cache Acceleration**: Caches immutable static assets locally. Repeat loads consume **0 bytes** of mobile data and appear as `CACHED` hits.
 - **Ad, Analytics & Tracker Blocker**: Blocks known ad networks, telemetry beacons, Google Tag Manager, analytics scripts, YouTube embeds, and heavy trackers using an instant empty response. Blocked entries record category (`Ad`, `Tracker`, `Heavy Media`) and an estimated avoided payload size clearly marked as `est.`.
 - **Ultra Saver Mode**: Additionally blocks heavy video payloads (`.mp4`, `.webm`, `.m3u8`), non-essential third-party webfonts, disables video autoplay, and enables native `loading="lazy"` while keeping webpage CSS transitions intact.
 - **Custom Domain Rules**: Users can whitelist (`ALLOW`) or block (`BLOCK`) specific hosts, persisted in Room.
@@ -102,9 +104,9 @@ app/src/main/java/com/example/
 │   │   ├── IosComponents.kt       # Reusable iOS overlay header, grouped card, row, segmented control, badge
 │   │   └── SavingsGauge.kt        # Animated Canvas ring gauge for data reduction
 │   ├── browser/
-│   │   ├── BrowserScreen.kt       # Full-bleed AI Studio WebView, Page Menu sheet, diagnostics & error card
-│   │   ├── SafariBottomBar.kt     # Floating translucent Safari capsule with scroll-collapse animation
-│   │   └── StudioWebViewHelper.kt # Safe WebView config, DOM lazy-load injection & health diagnostics
+│   │   ├── BrowserScreen.kt       # Full-bleed AI Studio WebView, IME padding, Page Menu, diagnostics & error card
+│   │   ├── SafariBottomBar.kt     # Docked fixed-height Safari capsule with GPU scroll-collapse
+│   │   └── StudioWebViewHelper.kt # Safe WebView config, route-scoped preview observer & health diagnostics
 │   ├── traffic/
 │   │   ├── TrafficScreen.kt       # Hero savings dashboard + searchable/filterable log list
 │   │   ├── TopConsumersCard.kt    # 4-way Section/Type/Host/Assets data consumer breakdown

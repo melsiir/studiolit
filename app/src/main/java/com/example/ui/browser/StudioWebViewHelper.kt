@@ -64,6 +64,7 @@ object StudioWebViewHelper {
             webView.evaluateJavascript(
                 """
                 (function(){try{
+                  window.__studioliteBlockPreviews=false;
                   if(window.__studiolitePreviewObserver){window.__studiolitePreviewObserver.disconnect();window.__studiolitePreviewObserver=null;}
                   document.querySelectorAll('[data-studiolite-banner="1"]').forEach(function(b){var p=b.parentElement;b.remove();if(p&&p.dataset.studiolitePrevPos==='static'){p.style.position='';delete p.dataset.studiolitePrevPos;}});
                   document.querySelectorAll('iframe[data-studiolite-hidden="1"]').forEach(function(f){delete f.dataset.studioliteHidden;f.style.visibility='';f.style.opacity='';f.style.pointerEvents='';});
@@ -83,8 +84,13 @@ object StudioWebViewHelper {
         val bannerMuted = if (settings.darkMode) "#B5B7BE" else "#636366"
         val togglePreviews = if (settings.blockAppPreview) {
             """
+            window.__studioliteBlockPreviews = true;
             var safeRe = /accounts\.google\.|consent\.google\.|myaccount\.google\.|recaptcha|\/_\/bscframe|support\.google\./i;
             var previewHostRe = /\.run\.app|usercontent\.goog|\.webcontainer\.io|\.cloudshell\.dev/i;
+            var buildRouteRe = /\/apps|\/build/i;
+            function isBuildRoute() {
+              return buildRouteRe.test(location.pathname || '');
+            }
             function isPreviewFrame(f) {
               var src = (f.getAttribute('src') || '').trim();
               var lowerSrc = src.toLowerCase();
@@ -93,8 +99,7 @@ object StudioWebViewHelper {
               var hasSrcdoc = f.hasAttribute('srcdoc') && (f.getAttribute('srcdoc') || '').trim().length > 0;
               var isInline = hasSrcdoc || lowerSrc.indexOf('blob:') === 0 || lowerSrc.indexOf('data:text/html') === 0;
               if (isInline) return true;
-              var onBuildRoute = /\/apps|\/build/i.test(location.pathname || '');
-              return onBuildRoute && (f.hasAttribute('sandbox') || (lowerSrc.length > 0 && lowerSrc.indexOf('https://aistudio.google.') !== 0));
+              return isBuildRoute() && (f.hasAttribute('sandbox') || (lowerSrc.length > 0 && lowerSrc.indexOf('https://aistudio.google.') !== 0));
             }
             function hidePreviewFrame(f) {
               if (!isPreviewFrame(f)) return;
@@ -120,42 +125,69 @@ object StudioWebViewHelper {
             function scanPreviews() {
               document.querySelectorAll('iframe').forEach(hidePreviewFrame);
             }
-            scanPreviews();
-            if (!window.__studiolitePreviewObserver && window.MutationObserver) {
-              var timer = null;
-              window.__studiolitePreviewObserver = new MutationObserver(function(mutations) {
-                var hasFrame = false;
-                for (var i = 0; i < mutations.length; i++) {
-                  var m = mutations[i];
-                  if (m.type === 'attributes') {
-                    if (m.target && m.target.tagName === 'IFRAME') { hasFrame = true; break; }
-                  } else if (m.addedNodes && m.addedNodes.length) {
-                    for (var j = 0; j < m.addedNodes.length; j++) {
-                      var n = m.addedNodes[j];
-                      if (n.nodeType === 1 && (n.tagName === 'IFRAME' || (n.querySelector && n.querySelector('iframe')))) {
-                        hasFrame = true;
-                        break;
-                      }
-                    }
-                    if (hasFrame) break;
-                  }
+            function syncPreviewObserver() {
+              if (!window.__studioliteBlockPreviews || !isBuildRoute()) {
+                if (window.__studiolitePreviewObserver) {
+                  window.__studiolitePreviewObserver.disconnect();
+                  window.__studiolitePreviewObserver = null;
                 }
-                if (!hasFrame || timer) return;
-                timer = setTimeout(function() {
-                  timer = null;
-                  scanPreviews();
-                }, 300);
-              });
-              window.__studiolitePreviewObserver.observe(document.documentElement || document.body, {
-                childList: true,
-                subtree: true,
-                attributes: true,
-                attributeFilter: ['src', 'srcdoc']
-              });
+                return;
+              }
+              scanPreviews();
+              if (!window.__studiolitePreviewObserver && window.MutationObserver) {
+                var timer = null;
+                window.__studiolitePreviewObserver = new MutationObserver(function(mutations) {
+                  var hasFrame = false;
+                  for (var i = 0; i < mutations.length; i++) {
+                    var m = mutations[i];
+                    if (m.type === 'attributes') {
+                      if (m.target && m.target.tagName === 'IFRAME') { hasFrame = true; break; }
+                    } else if (m.addedNodes && m.addedNodes.length) {
+                      for (var j = 0; j < m.addedNodes.length; j++) {
+                        var n = m.addedNodes[j];
+                        if (n.nodeType === 1 && (n.tagName === 'IFRAME' || (n.querySelector && n.querySelector('iframe')))) {
+                          hasFrame = true;
+                          break;
+                        }
+                      }
+                      if (hasFrame) break;
+                    }
+                  }
+                  if (!hasFrame || timer) return;
+                  timer = setTimeout(function() {
+                    timer = null;
+                    if (isBuildRoute()) scanPreviews();
+                  }, 400);
+                });
+                window.__studiolitePreviewObserver.observe(document.documentElement || document.body, {
+                  childList: true,
+                  subtree: true,
+                  attributes: true,
+                  attributeFilter: ['src', 'srcdoc']
+                });
+              }
             }
+            window.__studioliteSyncPreviewObserver = syncPreviewObserver;
+            if (!window.__studioliteRouteHooked) {
+              window.__studioliteRouteHooked = true;
+              var origPush = history.pushState;
+              var origReplace = history.replaceState;
+              function onRouteChange() {
+                setTimeout(function() {
+                  if (window.__studioliteSyncPreviewObserver) window.__studioliteSyncPreviewObserver();
+                }, 0);
+              }
+              history.pushState = function() { var r = origPush.apply(this, arguments); onRouteChange(); return r; };
+              history.replaceState = function() { var r = origReplace.apply(this, arguments); onRouteChange(); return r; };
+              window.addEventListener('popstate', onRouteChange);
+            }
+            // One-shot scan on current page; continuous observer runs only on /apps and /build routes.
+            scanPreviews();
+            syncPreviewObserver();
             """.trimIndent()
         } else {
             """
+            window.__studioliteBlockPreviews = false;
             if (window.__studiolitePreviewObserver) {
               window.__studiolitePreviewObserver.disconnect();
               window.__studiolitePreviewObserver = null;

@@ -10,8 +10,10 @@ import com.example.data.model.AppSettings
 import com.example.data.model.RuleType
 import com.example.data.model.TrafficAction
 import okhttp3.Cache
+import okhttp3.ConnectionPool
 import okhttp3.Cookie
 import okhttp3.CookieJar
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -83,7 +85,13 @@ class TrafficProxyEngine(
     }
 
     private val okHttpClient: OkHttpClient by lazy {
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 96
+            maxRequestsPerHost = 24
+        }
         OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
             .cache(httpCache)
             .cookieJar(safeCookieJar)
             .followRedirects(true)
@@ -158,8 +166,9 @@ class TrafficProxyEngine(
             }
         }
 
-        // 2. Skip proxy if Gzip/Cache mode is disabled or host is auth/API sensitive.
-        if (!settings.enableGzipAndCache || !FilterRules.shouldProxyThroughOkHttp(uri)) {
+        // 2. Skip proxy for scripts/workers/WASM (native Brotli, HTTP/3, V8 bytecode cache) or auth/API hosts.
+        val fetchDest = request.requestHeaders["Sec-Fetch-Dest"] ?: request.requestHeaders["sec-fetch-dest"].orEmpty()
+        if (!settings.enableGzipAndCache || !FilterRules.shouldProxyThroughOkHttp(uri, fetchDest)) {
             return null
         }
 

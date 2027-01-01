@@ -6,8 +6,10 @@ import com.example.data.model.AppSettings
 import com.example.data.model.RuleType
 import com.example.data.network.FilterRules
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -56,5 +58,21 @@ class FilterRulesTest {
         val uri = Uri.parse("https://ais-dev-demo-123.europe-west2.run.app/")
         val rules = mapOf("ais-dev-demo-123.europe-west2.run.app" to RuleType.ALLOW)
         assertNull(FilterRules.evaluate(uri, settings, rules))
+    }
+
+    @Test
+    fun `bypasses okhttp proxy for scripts workers and wasm`() {
+        assertFalse(FilterRules.shouldProxyThroughOkHttp(Uri.parse("https://www.gstatic.com/app/main.js")))
+        assertFalse(FilterRules.shouldProxyThroughOkHttp(Uri.parse("https://www.gstatic.com/app/chunk.mjs")))
+        assertFalse(FilterRules.shouldProxyThroughOkHttp(Uri.parse("https://www.gstatic.com/_/mss/boq-makersuite/_/js/k=abc")))
+        assertFalse(FilterRules.shouldProxyThroughOkHttp(Uri.parse("https://www.gstatic.com/aistudio/runtime.wasm")))
+        assertFalse(FilterRules.shouldProxyThroughOkHttp(Uri.parse("https://www.gstatic.com/aistudio/bundle"), fetchDest = "script"))
+        assertFalse(FilterRules.shouldProxyThroughOkHttp(Uri.parse("https://www.gstatic.com/aistudio/worker"), fetchDest = "worker"))
+    }
+
+    @Test
+    fun `still proxies css and images on gstatic`() {
+        assertTrue(FilterRules.shouldProxyThroughOkHttp(Uri.parse("https://www.gstatic.com/aistudio/theme.css"), fetchDest = "style"))
+        assertTrue(FilterRules.shouldProxyThroughOkHttp(Uri.parse("https://lh3.googleusercontent.com/a/avatar"), fetchDest = "image"))
     }
 }

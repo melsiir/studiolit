@@ -82,7 +82,7 @@ object FilterRules {
     private val imageExtensions = listOf(".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico")
     private val previewImageExtensions = listOf(".png", ".jpg", ".jpeg", ".webp", ".gif")
     private val proxyableExtensions = listOf(
-        ".js", ".mjs", ".css", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico",
+        ".css", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico",
         ".woff2", ".woff", ".ttf", ".otf",
     )
     private val proxyableHosts = listOf(
@@ -182,10 +182,17 @@ object FilterRules {
         return null
     }
 
-    fun shouldProxyThroughOkHttp(uri: Uri): Boolean {
+    fun shouldProxyThroughOkHttp(uri: Uri, fetchDest: String = ""): Boolean {
         val host = uri.host?.lowercase().orEmpty()
         val path = uri.encodedPath?.lowercase().orEmpty()
         if (host.isEmpty() || isBypassHost(host, path)) return false
+        val dest = fetchDest.lowercase()
+        if (dest == "script" || dest == "worker" || dest == "sharedworker" ||
+            path.endsWith(".js") || path.endsWith(".mjs") || path.endsWith(".wasm") ||
+            path.contains("/_/js/")
+        ) {
+            return false
+        }
         return proxyableExtensions.any { path.endsWith(it) } ||
             proxyableHosts.any { host == it || host.endsWith(".$it") }
     }

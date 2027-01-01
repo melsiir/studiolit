@@ -1,14 +1,17 @@
 // Full-bleed Google AI Studio WebView with floating Safari bottom capsule, scroll-collapse, Page Menu sheet, and file uploads.
 package com.example.ui.browser
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -17,17 +20,13 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,6 +42,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -153,6 +153,7 @@ fun BrowserScreen(
     var showPageMenu by remember { mutableStateOf(false) }
     var isBarCollapsed by remember { mutableStateOf(false) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    var pendingMicRequest by remember { mutableStateOf<PermissionRequest?>(null) }
     val ext = LocalStudioColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -160,6 +161,20 @@ fun BrowserScreen(
     val density = LocalDensity.current
     val imeVisible by remember(imeInsets, density) {
         derivedStateOf { imeInsets.getBottom(density) > 0 }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val req = pendingMicRequest
+        pendingMicRequest = null
+        if (req != null) {
+            if (granted) {
+                req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+            } else {
+                req.deny()
+            }
+        }
     }
 
     // Zero-permission SAF pickers for uploading reference files (PDFs, images, code, audio, video).
@@ -233,7 +248,8 @@ fun BrowserScreen(
         modifier = modifier
             .fillMaxSize()
             .background(if (settings.darkMode) Color(0xFF131314) else Color.White)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .imePadding(),
     ) {
         Box(
             modifier = Modifier
@@ -307,6 +323,36 @@ fun BrowserScreen(
                                     pendingFileCallback?.onReceiveValue(null)
                                     pendingFileCallback = null
                                     false
+                                }
+                            }
+
+                            override fun onPermissionRequest(request: PermissionRequest?) {
+                                if (request == null) return
+                                val origin = request.origin
+                                val host = origin?.host?.lowercase().orEmpty()
+                                val trustedOrigin = origin?.scheme.equals("https", ignoreCase = true) &&
+                                    (host == "aistudio.google.com" || host.endsWith(".google.com"))
+                                val wantsAudio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                                if (!trustedOrigin || !wantsAudio) {
+                                    request.deny()
+                                    return
+                                }
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO,
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                                } else {
+                                    pendingMicRequest?.deny()
+                                    pendingMicRequest = request
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+
+                            override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                                if (pendingMicRequest == request) {
+                                    pendingMicRequest = null
                                 }
                             }
                         }
@@ -509,18 +555,8 @@ fun BrowserScreen(
 
         } // end WebView Box
 
-        // Safari bottom capsule docked cleanly below WebView (never overlaps AI Studio toolbar)
-        androidx.compose.animation.AnimatedVisibility(
-            visible = !imeVisible,
-            enter = fadeIn() + expandVertically(
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy),
-                expandFrom = Alignment.Bottom,
-            ),
-            exit = fadeOut() + shrinkVertically(
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy),
-                shrinkTowards = Alignment.Bottom,
-            ),
-        ) {
+        // Docked Safari bottom capsule (hidden immediately while keyboard is open to prevent resize jank)
+        if (!imeVisible) {
             SafariBottomBar(
                 host = Formatters.displayHost(browserState.currentUrl),
                 savedBytes = summary.totalSavedBytes,
