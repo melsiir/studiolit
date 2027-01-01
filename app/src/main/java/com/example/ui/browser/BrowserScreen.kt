@@ -1,6 +1,9 @@
 // Full-bleed Google AI Studio WebView with floating Safari bottom capsule, scroll-collapse, Page Menu sheet, and file uploads.
 package com.example.ui.browser
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -21,10 +24,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,6 +51,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -56,7 +60,9 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
@@ -69,12 +75,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -100,6 +108,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.model.AiStudioShortcuts
 import com.example.data.model.AppSettings
@@ -115,6 +126,7 @@ import com.example.ui.components.IosSegmentedControl
 import com.example.ui.components.IosToggleRow
 import com.example.ui.theme.LocalStudioColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -169,6 +181,29 @@ fun BrowserScreen(
         webViewRef?.goBack()
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, webViewRef) {
+        val wv = webViewRef
+        val observer = LifecycleEventObserver { _, event ->
+            if (wv == null) return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> wv.onPause()
+                Lifecycle.Event.ON_RESUME -> {
+                    wv.onResume()
+                    wv.resumeTimers()
+                    // Force a one-shot surface repaint so One UI/Chromium doesn't stay blank until tapped.
+                    wv.post {
+                        wv.invalidate()
+                        wv.postInvalidateOnAnimation()
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(settings.darkMode) {
         webViewRef?.let { StudioWebViewHelper.applyDarkMode(it, settings.darkMode) }
     }
@@ -194,12 +229,17 @@ fun BrowserScreen(
         }
     }
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(if (settings.darkMode) Color(0xFF131314) else Color.White)
             .statusBarsPadding(),
     ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
         // Full-bleed WebView canvas
         key(webViewKey) {
             AndroidView(
@@ -400,7 +440,7 @@ fun BrowserScreen(
         }
 
         // Offline / crash recovery overlay
-        AnimatedVisibility(
+        androidx.compose.animation.AnimatedVisibility(
             visible = browserState.hasError,
             enter = fadeIn(),
             exit = fadeOut(),
@@ -467,18 +507,19 @@ fun BrowserScreen(
             }
         }
 
-        // Floating Safari translucent bottom capsule (auto-hides while typing)
-        AnimatedVisibility(
+        } // end WebView Box
+
+        // Safari bottom capsule docked cleanly below WebView (never overlaps AI Studio toolbar)
+        androidx.compose.animation.AnimatedVisibility(
             visible = !imeVisible,
-            enter = fadeIn() + slideInVertically(
+            enter = fadeIn() + expandVertically(
                 animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy),
-                initialOffsetY = { it },
+                expandFrom = Alignment.Bottom,
             ),
-            exit = fadeOut() + slideOutVertically(
+            exit = fadeOut() + shrinkVertically(
                 animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy),
-                targetOffsetY = { it },
+                shrinkTowards = Alignment.Bottom,
             ),
-            modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             SafariBottomBar(
                 host = Formatters.displayHost(browserState.currentUrl),
@@ -702,48 +743,91 @@ fun BrowserScreen(
 
                 Spacer(Modifier.height(12.dp))
                 IosGroupedCard {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = "Page Diagnostics",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "URL: ${browserState.currentUrl.substringBefore('?')}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    var copiedDiagnostics by remember { mutableStateOf(false) }
+                    val cleanUrl = browserState.currentUrl.substringBefore('?')
+                    val fullDiagnostics = buildString {
+                        appendLine("URL: $cleanUrl")
                         if (browserState.pageHealthInfo.isNotBlank()) {
-                            Text(
-                                text = browserState.pageHealthInfo,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ext.cacheAccent,
-                            )
+                            appendLine(browserState.pageHealthInfo)
                         }
-                        Spacer(Modifier.height(6.dp))
                         if (browserState.consoleErrors.isEmpty()) {
-                            Text(
-                                text = "No JS console errors reported.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ext.savingsAccent,
-                            )
+                            append("No JS console errors reported.")
                         } else {
+                            appendLine("Recent Page Errors (${browserState.consoleErrors.size}):")
+                            browserState.consoleErrors.forEach { appendLine("• $it") }
+                        }
+                    }.trimEnd()
+
+                    LaunchedEffect(copiedDiagnostics) {
+                        if (copiedDiagnostics) {
+                            delay(1800)
+                            copiedDiagnostics = false
+                        }
+                    }
+
+                    Column(modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
-                                text = "Recent Page Errors (${browserState.consoleErrors.size})",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = ext.blockedAccent,
+                                text = "Page Diagnostics",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
-                            browserState.consoleErrors.forEach { err ->
+                            IconButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Page Diagnostics", fullDiagnostics))
+                                    copiedDiagnostics = true
+                                },
+                                modifier = Modifier.testTag("copy_diagnostics_button"),
+                            ) {
+                                Icon(
+                                    imageVector = if (copiedDiagnostics) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                    contentDescription = if (copiedDiagnostics) "Diagnostics copied" else "Copy page diagnostics",
+                                    tint = if (copiedDiagnostics) ext.savingsAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        SelectionContainer {
+                            Column(modifier = Modifier.padding(end = 8.dp)) {
                                 Text(
-                                    text = "• $err",
+                                    text = "URL: $cleanUrl",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
+                                if (browserState.pageHealthInfo.isNotBlank()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = browserState.pageHealthInfo,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ext.cacheAccent,
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                if (browserState.consoleErrors.isEmpty()) {
+                                    Text(
+                                        text = "No JS console errors reported.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ext.savingsAccent,
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Recent Page Errors (${browserState.consoleErrors.size})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = ext.blockedAccent,
+                                    )
+                                    browserState.consoleErrors.forEach { err ->
+                                        Text(
+                                            text = "• $err",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

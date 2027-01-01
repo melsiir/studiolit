@@ -94,9 +94,7 @@ object StudioWebViewHelper {
               var isInline = hasSrcdoc || lowerSrc.indexOf('blob:') === 0 || lowerSrc.indexOf('data:text/html') === 0;
               if (isInline) return true;
               var onBuildRoute = /\/apps|\/build/i.test(location.pathname || '');
-              var r = f.getBoundingClientRect ? f.getBoundingClientRect() : { width: 0, height: 0 };
-              var bigEnough = r.width >= 120 && r.height >= 120;
-              return onBuildRoute && bigEnough && (f.hasAttribute('sandbox') || !lowerSrc.startsWith('https://aistudio.google.'));
+              return onBuildRoute && (f.hasAttribute('sandbox') || (lowerSrc.length > 0 && lowerSrc.indexOf('https://aistudio.google.') !== 0));
             }
             function hidePreviewFrame(f) {
               if (!isPreviewFrame(f)) return;
@@ -125,18 +123,34 @@ object StudioWebViewHelper {
             scanPreviews();
             if (!window.__studiolitePreviewObserver && window.MutationObserver) {
               var timer = null;
-              window.__studiolitePreviewObserver = new MutationObserver(function() {
-                if (timer) return;
+              window.__studiolitePreviewObserver = new MutationObserver(function(mutations) {
+                var hasFrame = false;
+                for (var i = 0; i < mutations.length; i++) {
+                  var m = mutations[i];
+                  if (m.type === 'attributes') {
+                    if (m.target && m.target.tagName === 'IFRAME') { hasFrame = true; break; }
+                  } else if (m.addedNodes && m.addedNodes.length) {
+                    for (var j = 0; j < m.addedNodes.length; j++) {
+                      var n = m.addedNodes[j];
+                      if (n.nodeType === 1 && (n.tagName === 'IFRAME' || (n.querySelector && n.querySelector('iframe')))) {
+                        hasFrame = true;
+                        break;
+                      }
+                    }
+                    if (hasFrame) break;
+                  }
+                }
+                if (!hasFrame || timer) return;
                 timer = setTimeout(function() {
                   timer = null;
                   scanPreviews();
-                }, 150);
+                }, 300);
               });
               window.__studiolitePreviewObserver.observe(document.documentElement || document.body, {
                 childList: true,
                 subtree: true,
                 attributes: true,
-                attributeFilter: ['src', 'srcdoc', 'sandbox']
+                attributeFilter: ['src', 'srcdoc']
               });
             }
             """.trimIndent()

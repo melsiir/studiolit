@@ -9,11 +9,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -59,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -74,8 +75,8 @@ import com.example.ui.traffic.TrafficScreen
 
 // Deceleration curve matching Apple iOS sheet and navigation push transitions.
 private val IosEase = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
-private const val SHEET_DURATION_MS = 320
-private const val PUSH_DURATION_MS = 300
+private const val SHEET_DURATION_MS = 260
+private const val PUSH_DURATION_MS = 240
 
 class MainActivity : ComponentActivity() {
     private val viewModel: StudioLiteViewModel by viewModels {
@@ -136,7 +137,7 @@ private fun StudioLiteApp(viewModel: StudioLiteViewModel) {
         }
     }
 
-    val scrimAlpha by animateFloatAsState(
+    val scrimAlpha = animateFloatAsState(
         targetValue = if (selectedTab == AppTab.BROWSE) 0f else 0.28f,
         animationSpec = tween(durationMillis = SHEET_DURATION_MS, easing = IosEase),
         label = "overlay_scrim",
@@ -172,15 +173,14 @@ private fun StudioLiteApp(viewModel: StudioLiteViewModel) {
                         .zIndex(0f),
                 )
 
-                // Soft backdrop dimming as sheets rise over the live browser
-                if (scrimAlpha > 0.005f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = scrimAlpha))
-                            .zIndex(1f),
-                    )
-                }
+                // Soft backdrop scrim drawn purely on GPU layer without recomposing on each frame
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = scrimAlpha.value }
+                        .background(Color.Black)
+                        .zIndex(1f),
+                )
 
                 AnimatedContent(
                     targetState = selectedTab,
@@ -320,47 +320,42 @@ private fun StudioLiteApp(viewModel: StudioLiteViewModel) {
 
 private fun overlayTransition(from: AppTab, to: AppTab): ContentTransform {
     return when {
-        // Opening Traffic or Settings from Browse: smooth iOS bottom sheet rise.
+        // Pure GPU translations (no full-screen fade saveLayer) for smooth 60/120fps slides.
         from == AppTab.BROWSE && to != AppTab.BROWSE -> {
-            (slideInVertically(
+            slideInVertically(
                 animationSpec = tween(durationMillis = SHEET_DURATION_MS, easing = IosEase),
                 initialOffsetY = { it },
-            ) + fadeIn(animationSpec = tween(durationMillis = 200))) togetherWith fadeOut(
-                animationSpec = tween(durationMillis = 120),
-            )
+            ) togetherWith ExitTransition.None
         }
-        // Closing Traffic or Settings back to Browse: smooth iOS sheet drop.
         from != AppTab.BROWSE && to == AppTab.BROWSE -> {
-            fadeIn(animationSpec = tween(durationMillis = 120)) togetherWith (slideOutVertically(
+            EnterTransition.None togetherWith slideOutVertically(
                 animationSpec = tween(durationMillis = SHEET_DURATION_MS, easing = IosEase),
                 targetOffsetY = { it },
-            ) + fadeOut(animationSpec = tween(durationMillis = 220)))
+            )
         }
-        // Pushing Settings from Traffic: horizontal iOS push left (Settings slides in on top).
         from == AppTab.TRAFFIC && to == AppTab.SETTINGS -> {
             (slideInHorizontally(
                 animationSpec = tween(durationMillis = PUSH_DURATION_MS, easing = IosEase),
                 initialOffsetX = { it },
-            ) togetherWith (slideOutHorizontally(
+            ) togetherWith slideOutHorizontally(
                 animationSpec = tween(durationMillis = PUSH_DURATION_MS, easing = IosEase),
                 targetOffsetX = { -it / 4 },
-            ) + fadeOut(animationSpec = tween(durationMillis = 220)))).apply {
+            )).apply {
                 targetContentZIndex = 1f
             }
         }
-        // Popping Settings back to Traffic: horizontal iOS pop right (Settings slides off on top).
         from == AppTab.SETTINGS && to == AppTab.TRAFFIC -> {
-            ((slideInHorizontally(
+            (slideInHorizontally(
                 animationSpec = tween(durationMillis = PUSH_DURATION_MS, easing = IosEase),
                 initialOffsetX = { -it / 4 },
-            ) + fadeIn(animationSpec = tween(durationMillis = 220))) togetherWith slideOutHorizontally(
+            ) togetherWith slideOutHorizontally(
                 animationSpec = tween(durationMillis = PUSH_DURATION_MS, easing = IosEase),
                 targetOffsetX = { it },
             )).apply {
                 targetContentZIndex = -1f
             }
         }
-        else -> fadeIn(tween(200)) togetherWith fadeOut(tween(150))
+        else -> EnterTransition.None togetherWith ExitTransition.None
     }
 }
 
