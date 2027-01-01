@@ -309,10 +309,10 @@ class TrafficProxyEngine(
     }
 
     private fun previewPausedResponse(darkMode: Boolean): WebResourceResponse {
-        val bg = if (darkMode) "#000000" else "#F2F2F7"
-        val fg = if (darkMode) "#FFFFFF" else "#000000"
-        val muted = if (darkMode) "#AEAEB2" else "#636366"
-        val card = if (darkMode) "#1C1C1E" else "#FFFFFF"
+        val bg = if (darkMode) "#1C1D20" else "#F2F2F7"
+        val fg = if (darkMode) "#F5F5F7" else "#000000"
+        val muted = if (darkMode) "#B5B7BE" else "#636366"
+        val card = if (darkMode) "#26272B" else "#FFFFFF"
         val html = """
             <!doctype html>
             <html><head><meta name="viewport" content="width=device-width,initial-scale=1">

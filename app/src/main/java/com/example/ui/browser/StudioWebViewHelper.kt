@@ -58,10 +58,17 @@ object StudioWebViewHelper {
     }
 
     fun injectOptimizationScript(webView: WebView, settings: AppSettings) {
-        // Do not mutate the DOM when no optimization toggles are active.
+        // Do not mutate images/videos when no optimization toggles are active,
+        // and always tear down any active preview observer when App Preview is re-enabled.
         if (!settings.blockHeavyMedia && !settings.blockNonEssentialFonts && !settings.blockAppPreview) {
             webView.evaluateJavascript(
-                "(function(){try{var s=document.getElementById('studiolite-lite-css');if(s)s.remove();}catch(e){}})();",
+                """
+                (function(){try{
+                  if(window.__studiolitePreviewObserver){window.__studiolitePreviewObserver.disconnect();window.__studiolitePreviewObserver=null;}
+                  document.querySelectorAll('[data-studiolite-banner="1"]').forEach(function(b){var p=b.parentElement;b.remove();if(p&&p.dataset.studiolitePrevPos==='static'){p.style.position='';delete p.dataset.studiolitePrevPos;}});
+                  document.querySelectorAll('iframe[data-studiolite-hidden="1"]').forEach(function(f){delete f.dataset.studioliteHidden;f.style.visibility='';f.style.opacity='';f.style.pointerEvents='';});
+                }catch(e){}})();
+                """.trimIndent(),
                 null,
             )
             return
@@ -71,21 +78,89 @@ object StudioWebViewHelper {
         } else {
             "document.querySelectorAll('video').forEach(function(v){v.preload='metadata';v.autoplay=false;});"
         }
-        val reduceMotion = if (settings.blockHeavyMedia || settings.blockNonEssentialFonts) {
-            "var s = document.getElementById('studiolite-lite-css') || document.createElement('style');" +
-                "s.id = 'studiolite-lite-css';" +
-                "s.textContent = '*, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }';" +
-                "(document.head || document.documentElement).appendChild(s);"
-        } else {
-            "var s = document.getElementById('studiolite-lite-css'); if (s) s.remove();"
-        }
+        val bannerBg = if (settings.darkMode) "rgba(28,29,32,0.94)" else "rgba(242,242,247,0.95)"
+        val bannerFg = if (settings.darkMode) "#F5F5F7" else "#000000"
+        val bannerMuted = if (settings.darkMode) "#B5B7BE" else "#636366"
         val togglePreviews = if (settings.blockAppPreview) {
-            "document.querySelectorAll('iframe').forEach(function(f){var s=(f.getAttribute('src')||'').toLowerCase();" +
-                "if(s.indexOf('.run.app')!==-1||s.indexOf('usercontent.goog')!==-1){" +
-                "f.dataset.studioliteHidden='1';f.style.visibility='hidden';f.style.opacity='0';}});"
+            """
+            var safeRe = /accounts\.google\.|consent\.google\.|myaccount\.google\.|recaptcha|\/_\/bscframe|support\.google\./i;
+            var previewHostRe = /\.run\.app|usercontent\.goog|\.webcontainer\.io|\.cloudshell\.dev/i;
+            function isPreviewFrame(f) {
+              var src = (f.getAttribute('src') || '').trim();
+              var lowerSrc = src.toLowerCase();
+              if (safeRe.test(lowerSrc)) return false;
+              if (previewHostRe.test(lowerSrc)) return true;
+              var hasSrcdoc = f.hasAttribute('srcdoc') && (f.getAttribute('srcdoc') || '').trim().length > 0;
+              var isInline = hasSrcdoc || lowerSrc.indexOf('blob:') === 0 || lowerSrc.indexOf('data:text/html') === 0;
+              if (isInline) return true;
+              var onBuildRoute = /\/apps|\/build/i.test(location.pathname || '');
+              var r = f.getBoundingClientRect ? f.getBoundingClientRect() : { width: 0, height: 0 };
+              var bigEnough = r.width >= 120 && r.height >= 120;
+              return onBuildRoute && bigEnough && (f.hasAttribute('sandbox') || !lowerSrc.startsWith('https://aistudio.google.'));
+            }
+            function hidePreviewFrame(f) {
+              if (!isPreviewFrame(f)) return;
+              if (f.dataset.studioliteHidden === '1') return;
+              f.dataset.studioliteHidden = '1';
+              f.style.visibility = 'hidden';
+              f.style.opacity = '0';
+              f.style.pointerEvents = 'none';
+              var p = f.parentElement;
+              if (p && !p.querySelector('[data-studiolite-banner="1"]')) {
+                var pos = window.getComputedStyle(p).position;
+                if (pos === 'static') {
+                  p.dataset.studiolitePrevPos = 'static';
+                  p.style.position = 'relative';
+                }
+                var b = document.createElement('div');
+                b.dataset.studioliteBanner = '1';
+                b.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:$bannerBg;color:$bannerFg;font-family:-apple-system,BlinkMacSystemFont,sans-serif;text-align:center;z-index:2;padding:24px;';
+                b.innerHTML = '<div style="max-width:260px;"><div style="font-size:16px;font-weight:600;margin-bottom:6px;">App Preview Paused</div><div style="font-size:13px;color:$bannerMuted;line-height:1.4;">Disabled in StudioLite to save data and battery.</div></div>';
+                p.appendChild(b);
+              }
+            }
+            function scanPreviews() {
+              document.querySelectorAll('iframe').forEach(hidePreviewFrame);
+            }
+            scanPreviews();
+            if (!window.__studiolitePreviewObserver && window.MutationObserver) {
+              var timer = null;
+              window.__studiolitePreviewObserver = new MutationObserver(function() {
+                if (timer) return;
+                timer = setTimeout(function() {
+                  timer = null;
+                  scanPreviews();
+                }, 150);
+              });
+              window.__studiolitePreviewObserver.observe(document.documentElement || document.body, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['src', 'srcdoc', 'sandbox']
+              });
+            }
+            """.trimIndent()
         } else {
-            "document.querySelectorAll('iframe[data-studiolite-hidden=\"1\"]').forEach(function(f){" +
-                "delete f.dataset.studioliteHidden;f.style.visibility='';f.style.opacity='';});"
+            """
+            if (window.__studiolitePreviewObserver) {
+              window.__studiolitePreviewObserver.disconnect();
+              window.__studiolitePreviewObserver = null;
+            }
+            document.querySelectorAll('[data-studiolite-banner="1"]').forEach(function(b){
+              var p = b.parentElement;
+              b.remove();
+              if (p && p.dataset.studiolitePrevPos === 'static') {
+                p.style.position = '';
+                delete p.dataset.studiolitePrevPos;
+              }
+            });
+            document.querySelectorAll('iframe[data-studiolite-hidden="1"]').forEach(function(f){
+              delete f.dataset.studioliteHidden;
+              f.style.visibility = '';
+              f.style.opacity = '';
+              f.style.pointerEvents = '';
+            });
+            """.trimIndent()
         }
         val js = """
             (function() {
@@ -95,7 +170,6 @@ object StudioWebViewHelper {
                   img.setAttribute('decoding', 'async');
                 });
                 $disableVideos
-                $reduceMotion
                 $togglePreviews
               } catch (e) {}
             })();
@@ -109,9 +183,10 @@ object StudioWebViewHelper {
               try {
                 var textLen = (document.body && document.body.innerText) ? document.body.innerText.trim().length : 0;
                 var h = document.body ? document.body.scrollHeight : 0;
+                var fc = document.querySelectorAll('iframe').length;
                 var m = navigator.userAgent.match(/Chrome\/[\d.]+/);
                 var ver = m ? m[0] : 'WebView';
-                return ver + ' • text:' + textLen + ' chars • height:' + h + 'px';
+                return ver + ' • text:' + textLen + ' chars • height:' + h + 'px • frames:' + fc;
               } catch (e) {
                 return 'inspect failed';
               }

@@ -1,6 +1,6 @@
 # StudioLite — Design & Architecture Documentation
 
-StudioLite is a lightweight, data-saving Android browser crafted specifically for **Google AI Studio** on mobile connections. Its visual system follows **Apple iOS latest Human Interface Guidelines**: grouped inset cards, crisp hairline dividers, SF-style `Inter` typography paired with `JetBrains Mono` for byte metrics, vibrant system blue/emerald accents, pill controls, and OLED true-black dark mode.
+StudioLite is a lightweight, data-saving Android browser crafted specifically for **Google AI Studio** on mobile connections. Its visual system follows **Apple iOS latest Human Interface Guidelines**: grouped inset cards, crisp hairline dividers, SF-style `Inter` typography paired with `JetBrains Mono` for byte metrics, vibrant system blue/emerald accents, pill controls, and a soft charcoal dark mode.
 
 ---
 
@@ -22,7 +22,7 @@ Implemented via `WebViewClient.shouldInterceptRequest` backed by a tuned `OkHttp
 - **Gzip Wire Compression**: Requests static assets (`.js`, `.css`, `.svg`, `.json`, `.woff2`, fonts, images) with `Accept-Encoding: gzip`, comparing true compressed wire bytes (`rawEncodedBytes`) against uncompressed payload bytes (`deliveredBytes`).
 - **Disk Cache Acceleration**: Caches immutable static bundles locally. Repeat loads consume **0 bytes** of mobile data and appear as `CACHED` hits.
 - **Ad, Analytics & Tracker Blocker**: Blocks known ad networks, telemetry beacons, Google Tag Manager, analytics scripts, YouTube embeds, and heavy trackers using an instant empty response. Blocked entries record category (`Ad`, `Tracker`, `Heavy Media`) and an estimated avoided payload size clearly marked as `est.`.
-- **Ultra Saver Mode**: Additionally blocks heavy video payloads (`.mp4`, `.webm`, `.m3u8`), non-essential third-party webfonts, and injects DOM optimizations (disabling video autoplay, enabling native `loading="lazy"`, reducing heavy CSS transitions).
+- **Ultra Saver Mode**: Additionally blocks heavy video payloads (`.mp4`, `.webm`, `.m3u8`), non-essential third-party webfonts, disables video autoplay, and enables native `loading="lazy"` while keeping webpage CSS transitions intact.
 - **Custom Domain Rules**: Users can whitelist (`ALLOW`) or block (`BLOCK`) specific hosts, persisted in Room.
 
 ### 3. Real-Time Data Savings Counter & Traffic Log (`Traffic` overlay)
@@ -57,16 +57,16 @@ Implemented via `WebViewClient.shouldInterceptRequest` backed by a tuned `OkHttp
 
 ## Visual System
 
-| Token | Light Mode | Dark Mode (OLED) | Usage |
+| Token | Light Mode | Dark Mode (Charcoal) | Usage |
 | :--- | :--- | :--- | :--- |
-| Background | `#F2F2F7` | `#000000` | Grouped page canvas |
-| Surface | `#FFFFFF` | `#1C1C1E` | Inset rounded cards & bars |
-| Elevated Surface | `#FFFFFF` | `#2C2C2E` | Sheets, pills, active segments |
+| Background | `#F2F2F7` | `#1C1D20` | Grouped page canvas |
+| Surface | `#FFFFFF` | `#26272B` | Inset rounded cards & bars |
+| Elevated Surface | `#FFFFFF` | `#32343A` | Sheets, pills, active segments |
 | Primary Accent | `#007AFF` | `#0A84FF` | Links, progress, active tab |
 | Savings Accent | `#059669` | `#34D399` | Data saved badges & gauge |
 | Cache Accent | `#0284C7` | `#38BDF8` | Disk cache hit badges |
 | Blocked Accent | `#DC2626` | `#FF453A` | Blocked tracker/ad indicators |
-| Hairline Border | `#D1D1D6` | `#38383A` | `0.5.dp` grouped separators |
+| Hairline Border | `#D1D1D6` | `#43454C` | `0.5.dp` grouped separators |
 
 - **Typography**: `Inter` (UI chrome & headings) + `JetBrains Mono` (URLs, byte counts, latencies).
 - **Adaptive Layout**: Full-bleed edge-to-edge browser with a single floating `SafariBottomBar` and overlay `Done` headers on compact phones (`< 600.dp`); switches automatically to a side `NavigationRail` on expanded screens (tablets/foldables).

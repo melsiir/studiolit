@@ -205,8 +205,8 @@ fun SettingsScreen(
                     )
                     IosInsetDivider()
                     IosToggleRow(
-                        title = "Dark Mode (Low Light)",
-                        subtitle = "OLED theme + dims AI Studio web page",
+                        title = "Dark Mode",
+                        subtitle = "Soft charcoal gray theme (easier on eyes)",
                         icon = Icons.Rounded.DarkMode,
                         iconTint = ext.savingsAccent,
                         iconContainer = ext.savingsContainer,

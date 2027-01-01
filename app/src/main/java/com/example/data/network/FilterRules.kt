@@ -100,7 +100,9 @@ object FilterRules {
         val h = host.lowercase()
         return h.endsWith(".run.app") ||
             h == "usercontent.goog" ||
-            h.endsWith(".usercontent.goog")
+            h.endsWith(".usercontent.goog") ||
+            h.endsWith(".webcontainer.io") ||
+            h.endsWith(".cloudshell.dev")
     }
 
     fun isBypassHost(host: String, path: String): Boolean {
