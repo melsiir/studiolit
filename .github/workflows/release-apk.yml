@@ -1,0 +1,231 @@
+name: Android Release
+
+on:
+  push:
+    branches: [ main, master ]
+    tags:
+      - 'v*'
+    paths-ignore:
+      - '**/*.md'
+      - '.gitignore'
+      - 'app/src/test/**'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag (e.g. v1.0.0). Leave empty to auto-generate'
+        required: false
+        type: string
+        default: ''
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CI_GRADLE_JVMARGS: "-Xmx6g -XX:+UseParallelGC -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+
+jobs:
+  release:
+    name: Build, Sign & Email APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          VERSION_NAME=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_CODE=$(grep -oE 'versionCode\s*=\s*[0-9]+' app/build.gradle.kts | head -n 1 | grep -oE '[0-9]+')
+          VERSION_NAME="${VERSION_NAME:-1.0}"
+          VERSION_CODE="${VERSION_CODE:-1}"
+
+          if [ "$EVENT_NAME" = "push" ] && [[ "$REF" == refs/tags/* ]]; then
+            TAG="$REF_NAME"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_RELEASE_TAG" ]; then
+            TAG="$INPUT_RELEASE_TAG"
+          else
+            TAG="v${VERSION_NAME}.${GITHUB_RUN_NUMBER}"
+          fi
+
+          if ! [[ "$TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::Invalid release tag '$TAG'. Use only letters, numbers, '.', '_', and '-'."
+            exit 1
+          fi
+
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION_NAME} (${VERSION_CODE})" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "release_file=StudioLite-${TAG}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/master' && !startsWith(github.ref, 'refs/tags/') }}
+
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x gradlew
+
+      - name: Prepare release keystore
+        env:
+          SECRET_KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -z "$SECRET_KEYSTORE_B64" ] || [ -z "$SECRET_STORE_PASSWORD" ]; then
+            echo "::error::Configure RELEASE_KEYSTORE_BASE64 and STORE_PASSWORD secrets before running."
+            exit 1
+          fi
+
+          KEYSTORE_FILE="${RUNNER_TEMP}/release-upload-key.jks"
+          KEY_PW="${SECRET_KEY_PASSWORD:-$SECRET_STORE_PASSWORD}"
+          TARGET_ALIAS="${SECRET_KEY_ALIAS:-upload}"
+
+          printf '%s' "$SECRET_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_FILE"
+
+          # Match app/build.gradle.kts release signingConfig (keyAlias = "upload")
+          if [ "$TARGET_ALIAS" != "upload" ]; then
+            if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$SECRET_STORE_PASSWORD" -alias "upload" >/dev/null 2>&1; then
+              echo "Mapping keystore alias '$TARGET_ALIAS' -> 'upload'..."
+              keytool -changealias \
+                -alias "$TARGET_ALIAS" \
+                -destalias "upload" \
+                -keystore "$KEYSTORE_FILE" \
+                -storepass "$SECRET_STORE_PASSWORD" \
+                -keypass "$KEY_PW"
+            fi
+          fi
+
+          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$KEY_PW" >> "$GITHUB_ENV"
+
+      - name: Build optimized & minified release APK
+        env:
+          DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+          BOX_CLIENT_ID: ${{ secrets.BOX_CLIENT_ID }}
+          BOX_CLIENT_SECRET: ${{ secrets.BOX_CLIENT_SECRET }}
+          PCLOUD_CLIENT_ID: ${{ secrets.PCLOUD_CLIENT_ID }}
+          PCLOUD_CLIENT_SECRET: ${{ secrets.PCLOUD_CLIENT_SECRET }}
+        run: |
+          ./gradlew :app:assembleRelease \
+            --parallel \
+            --build-cache \
+            --configuration-cache \
+            -Pandroid.enableR8.fullMode=true \
+            -Dorg.gradle.jvmargs="${{ env.CI_GRADLE_JVMARGS }}"
+
+      - name: Verify APK alignment, signature & collect build info
+        id: build_info
+        env:
+          RELEASE_FILE: ${{ steps.meta.outputs.release_file }}
+        run: |
+          RELEASE_SRC="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$RELEASE_SRC" ]; then
+            echo "::error::Release APK not found at $RELEASE_SRC"
+            exit 1
+          fi
+
+          BUILD_TOOLS_DIR=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          if [ -n "$BUILD_TOOLS_DIR" ]; then
+            "$BUILD_TOOLS_DIR/zipalign" -c -p 4 "$RELEASE_SRC"
+            "$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$RELEASE_SRC"
+          fi
+
+          mkdir -p dist
+          cp "$RELEASE_SRC" "dist/${RELEASE_FILE}"
+
+          RELEASE_BYTES=$(stat -c%s "dist/${RELEASE_FILE}")
+          RELEASE_SIZE=$(awk -v b="$RELEASE_BYTES" 'BEGIN { printf "%.2f MB", b / 1048576 }')
+          RELEASE_SHA256=$(sha256sum "dist/${RELEASE_FILE}" | awk '{ print $1 }')
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          COMMIT_MSG=$(git log -1 --pretty=%s | tr '\r\n' ' ')
+          COMMIT_MSG_HTML=$(MSG="$COMMIT_MSG" python3 -c 'import html, os; print(html.escape(os.environ["MSG"]))')
+          RUN_URL="${GITHUB_SERVER_URL%/}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+
+          echo "release_size=${RELEASE_SIZE} (${RELEASE_BYTES} bytes)" >> "$GITHUB_OUTPUT"
+          echo "release_sha256=${RELEASE_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "run_url=${RUN_URL}" >> "$GITHUB_OUTPUT"
+          {
+            echo "commit_message<<__COMMIT_EOF__"
+            echo "${COMMIT_MSG}"
+            echo "__COMMIT_EOF__"
+            echo "commit_message_html<<__COMMIT_HTML_EOF__"
+            echo "${COMMIT_MSG_HTML}"
+            echo "__COMMIT_HTML_EOF__"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload Release APK artifact
+        id: upload_artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: studiolite-release-apk
+          path: dist/${{ steps.meta.outputs.release_file }}
+          retention-days: 3
+
+      - name: Email Actions artifact archive link
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          secure: true
+          username: ${{ secrets.SMTP_USERNAME }}
+          password: ${{ secrets.SMTP_PASSWORD }}
+          subject: "StudioLite ${{ steps.meta.outputs.release_tag }} Release APK Artifact"
+          to: ${{ secrets.MAIL_TO }}
+          from: "StudioLite CI <${{ secrets.SMTP_USERNAME }}>"
+          body: |
+            A new signed release APK of StudioLite has been built and saved as a GitHub Actions artifact (kept for 3 days).
+
+            Download Artifact Archive (studiolite-release-apk):
+            ${{ steps.upload_artifact.outputs.artifact-url || steps.build_info.outputs.run_url }}
+
+            Workflow Run:
+            ${{ steps.build_info.outputs.run_url }}
+
+            Release: ${{ steps.meta.outputs.release_tag }}
+            Version: ${{ steps.meta.outputs.version }}
+            File: ${{ steps.meta.outputs.release_file }} (${{ steps.build_info.outputs.release_size }})
+            Repository: ${{ github.repository }}
+            Commit: ${{ steps.build_info.outputs.short_sha }} - ${{ steps.build_info.outputs.commit_message }}
+            SHA-256: ${{ steps.build_info.outputs.release_sha256 }}
+
+            Note: You must be signed into GitHub to download Actions artifact archives.
+          html_body: |
+            <p>A new signed release APK of <strong>StudioLite</strong> has been built and saved as a GitHub Actions artifact (kept for 3 days).</p>
+            <p><strong>Download Artifact Archive (<code>studiolite-release-apk</code>):</strong><br>
+            <a href="${{ steps.upload_artifact.outputs.artifact-url || steps.build_info.outputs.run_url }}">${{ steps.upload_artifact.outputs.artifact-url || steps.build_info.outputs.run_url }}</a></p>
+            <p><strong>Workflow Run:</strong><br>
+            <a href="${{ steps.build_info.outputs.run_url }}">${{ steps.build_info.outputs.run_url }}</a></p>
+            <ul>
+              <li><strong>Release:</strong> ${{ steps.meta.outputs.release_tag }}</li>
+              <li><strong>Version:</strong> ${{ steps.meta.outputs.version }}</li>
+              <li><strong>File:</strong> <code>${{ steps.meta.outputs.release_file }}</code> (${{ steps.build_info.outputs.release_size }})</li>
+              <li><strong>Repository:</strong> ${{ github.repository }}</li>
+              <li><strong>Commit:</strong> <code>${{ steps.build_info.outputs.short_sha }}</code> &mdash; ${{ steps.build_info.outputs.commit_message_html }}</li>
+              <li><strong>SHA-256:</strong> <code>${{ steps.build_info.outputs.release_sha256 }}</code></li>
+            </ul>
+            <p><small>Note: You must be signed into GitHub to download Actions artifact archives.</small></p>
+
+      - name: Clean up decoded keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release-upload-key.jks"

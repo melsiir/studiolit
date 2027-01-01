@@ -1,0 +1,6 @@
+{
+  "name": "StudioLite",
+  "description": "A lightweight, data-saving mobile browser built specifically for Google AI Studio with traffic compression, ad blocking, live savings tracking, and dark mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
