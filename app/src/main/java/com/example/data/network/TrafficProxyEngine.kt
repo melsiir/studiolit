@@ -28,7 +28,7 @@ class TrafficProxyEngine(
     private val onLogCaptured: (TrafficLogEntity) -> Unit,
 ) {
     private val cacheDir = File(context.cacheDir, "studiolite_http_cache")
-    private val httpCache = Cache(cacheDir, 50L * 1024L * 1024L) // 50 MB disk cache
+    private val httpCache by lazy { Cache(cacheDir, 50L * 1024L * 1024L) } // 50 MB disk cache
 
     private class WireTracker(
         val encodedBytes: AtomicLong = AtomicLong(-1L),
@@ -63,6 +63,11 @@ class TrafficProxyEngine(
         "set-cookie",
     )
 
+    private val staticDocExcludeExtensions = listOf(
+        ".js", ".mjs", ".css", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico",
+        ".woff2", ".woff", ".ttf", ".otf", ".mp4", ".webm", ".json", ".map",
+    )
+
     // Redirect-safe CookieJar: OkHttp resolves cookies per-hop for the target host and skips public CDNs.
     private val safeCookieJar = object : CookieJar {
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) = Unit
@@ -77,28 +82,30 @@ class TrafficProxyEngine(
         }
     }
 
-    private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .cache(httpCache)
-        .cookieJar(safeCookieJar)
-        .followRedirects(true)
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .addNetworkInterceptor { chain ->
-            val response = chain.proceed(chain.request())
-            val tracker = chain.request().tag(WireTracker::class.java)
-            if (tracker != null) {
-                val encoding = response.header("Content-Encoding")?.lowercase().orEmpty()
-                if (encoding.contains("gzip") || encoding.contains("br")) {
-                    tracker.wasGzipped.set(true)
+    private val okHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .cache(httpCache)
+            .cookieJar(safeCookieJar)
+            .followRedirects(true)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .addNetworkInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                val tracker = chain.request().tag(WireTracker::class.java)
+                if (tracker != null) {
+                    val encoding = response.header("Content-Encoding")?.lowercase().orEmpty()
+                    if (encoding.contains("gzip") || encoding.contains("br")) {
+                        tracker.wasGzipped.set(true)
+                    }
+                    val contentLength = response.header("Content-Length")?.toLongOrNull() ?: -1L
+                    if (contentLength >= 0L) {
+                        tracker.encodedBytes.set(contentLength)
+                    }
                 }
-                val contentLength = response.header("Content-Length")?.toLongOrNull() ?: -1L
-                if (contentLength >= 0L) {
-                    tracker.encodedBytes.set(contentLength)
-                }
+                response
             }
-            response
-        }
-        .build()
+            .build()
+    }
 
     @Volatile
     var currentSettings: AppSettings = AppSettings()
@@ -298,11 +305,7 @@ class TrafficProxyEngine(
 
     private fun isDocumentLike(path: String): Boolean {
         val lower = path.lowercase()
-        val staticExt = listOf(
-            ".js", ".mjs", ".css", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico",
-            ".woff2", ".woff", ".ttf", ".otf", ".mp4", ".webm", ".json", ".map",
-        )
-        return staticExt.none { lower.endsWith(it) }
+        return staticDocExcludeExtensions.none { lower.endsWith(it) }
     }
 
     private fun previewPausedResponse(darkMode: Boolean): WebResourceResponse {

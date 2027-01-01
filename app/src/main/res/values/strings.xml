@@ -13,6 +13,9 @@
     <string name="action_reset_stats">Reset Statistics</string>
     <string name="action_retry">Retry Connection</string>
     <string name="action_open_shortcuts">AI Studio shortcuts</string>
+    <string name="action_done">Done</string>
+    <string name="action_back_short">Back</string>
+    <string name="action_open_settings">Optimization settings</string>
     <string name="traffic_title">Traffic &amp; Savings</string>
     <string name="settings_title">Optimization</string>
     <string name="offline_title">Connection Interrupted</string>
@@ -28,4 +31,6 @@
     <string name="cd_delete_rule">Remove domain rule</string>
     <string name="toggle_app_preview_title">Disable App Preview</string>
     <string name="toggle_app_preview_subtitle">Skips live Build preview frames &amp; reloads</string>
+    <string name="toggle_show_saved_bar_title">Show Saved Data in URL Bar</string>
+    <string name="toggle_show_saved_bar_subtitle">Display live savings badge in the bottom capsule</string>
 </resources>

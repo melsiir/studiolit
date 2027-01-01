@@ -10,6 +10,8 @@ import android.webkit.WebView
 import com.example.data.model.AppSettings
 
 object StudioWebViewHelper {
+    private val webViewVersionRegex = Regex("Version/\\d+\\.\\d+ ")
+
     @SuppressLint("SetJavaScriptEnabled")
     fun configure(webView: WebView, darkMode: Boolean) {
         webView.layoutParams = ViewGroup.LayoutParams(
@@ -43,7 +45,7 @@ object StudioWebViewHelper {
             // Standard mobile Chrome UA suffix helps Google Sign-In & AI Studio render smoothly.
             userAgentString = userAgentString
                 .replace("; wv", "")
-                .replace(Regex("Version/\\d+\\.\\d+ "), "")
+                .replace(webViewVersionRegex, "")
         }
         webView.isVerticalScrollBarEnabled = false
         webView.isHorizontalScrollBarEnabled = false
@@ -53,15 +55,6 @@ object StudioWebViewHelper {
         // Keep WebView backing color aligned with theme; let AI Studio manage its own page palette
         // so forced color-scheme overrides never hide text or break Angular overlays.
         webView.setBackgroundColor(if (darkMode) Color.parseColor("#131314") else Color.WHITE)
-        val js = """
-            (function() {
-              try {
-                var el = document.getElementById('studiolite-dark-style');
-                if (el) el.remove();
-              } catch (e) {}
-            })();
-        """.trimIndent()
-        webView.evaluateJavascript(js, null)
     }
 
     fun injectOptimizationScript(webView: WebView, settings: AppSettings) {

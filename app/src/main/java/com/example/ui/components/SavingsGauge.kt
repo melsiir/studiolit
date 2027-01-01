@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -36,6 +37,11 @@ fun SavingsGauge(
         animationSpec = spring(stiffness = Spring.StiffnessLow),
         label = "gauge_sweep",
     )
+    val sweepBrush = remember(ext.cacheAccent, ext.savingsAccent, primary) {
+        Brush.sweepGradient(
+            colors = listOf(ext.cacheAccent, ext.savingsAccent, primary, ext.savingsAccent),
+        )
+    }
 
     Box(
         modifier = modifier.size(132.dp),
@@ -60,9 +66,7 @@ fun SavingsGauge(
             val sweep = (animatedPercent / 100f) * 270f
             if (sweep > 0.5f) {
                 drawArc(
-                    brush = Brush.sweepGradient(
-                        colors = listOf(ext.cacheAccent, ext.savingsAccent, primary, ext.savingsAccent),
-                    ),
+                    brush = sweepBrush,
                     startAngle = 135f,
                     sweepAngle = sweep,
                     useCenter = false,

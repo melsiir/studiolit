@@ -24,6 +24,7 @@ class PreferencesStore(private val context: Context) {
         val BLOCK_MEDIA = booleanPreferencesKey("block_media")
         val BLOCK_FONTS = booleanPreferencesKey("block_fonts")
         val BLOCK_APP_PREVIEW = booleanPreferencesKey("block_app_preview")
+        val SHOW_SAVED_IN_URL_BAR = booleanPreferencesKey("show_saved_in_url_bar")
     }
 
     val settingsFlow: Flow<AppSettings> = context.studioDataStore.data.map { prefs ->
@@ -38,6 +39,7 @@ class PreferencesStore(private val context: Context) {
             blockHeavyMedia = prefs[Keys.BLOCK_MEDIA] ?: false,
             blockNonEssentialFonts = prefs[Keys.BLOCK_FONTS] ?: false,
             blockAppPreview = prefs[Keys.BLOCK_APP_PREVIEW] ?: false,
+            showSavedDataInUrlBar = prefs[Keys.SHOW_SAVED_IN_URL_BAR] ?: true,
         )
     }
 
@@ -92,5 +94,9 @@ class PreferencesStore(private val context: Context) {
 
     suspend fun setBlockAppPreview(enabled: Boolean) {
         context.studioDataStore.edit { it[Keys.BLOCK_APP_PREVIEW] = enabled }
+    }
+
+    suspend fun setShowSavedDataInUrlBar(enabled: Boolean) {
+        context.studioDataStore.edit { it[Keys.SHOW_SAVED_IN_URL_BAR] = enabled }
     }
 }

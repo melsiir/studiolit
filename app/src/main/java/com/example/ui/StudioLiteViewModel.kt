@@ -21,10 +21,13 @@ import com.example.data.network.TrafficClassifier
 import com.example.data.repository.StudioLiteRepository
 import com.example.ui.traffic.TrafficBreakdownCalculator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -94,12 +97,13 @@ class StudioLiteViewModel(
         initialValue = emptyList(),
     )
 
+    @OptIn(FlowPreview::class)
     val filteredLogs: StateFlow<List<TrafficLogEntity>> = combine(
         repository.recentLogs,
         _selectedFilter,
-        _searchQuery,
+        _searchQuery.debounce { if (it.isEmpty()) 0L else 120L },
     ) { logs, filter, query ->
-        val trimmed = query.trim().lowercase()
+        val trimmed = query.trim()
         logs.filter { log ->
             val matchesFilter = when (filter) {
                 TrafficFilter.ALL -> true
@@ -109,29 +113,33 @@ class StudioLiteViewModel(
                 TrafficFilter.DIRECT -> log.action == TrafficAction.DIRECT.name
             }
             val matchesQuery = trimmed.isEmpty() ||
-                log.host.lowercase().contains(trimmed) ||
-                log.path.lowercase().contains(trimmed) ||
-                log.resourceType.lowercase().contains(trimmed) ||
-                log.category.lowercase().contains(trimmed) ||
-                log.pageSection.lowercase().contains(trimmed)
+                log.host.contains(trimmed, ignoreCase = true) ||
+                log.path.contains(trimmed, ignoreCase = true) ||
+                log.resourceType.contains(trimmed, ignoreCase = true) ||
+                log.category.contains(trimmed, ignoreCase = true) ||
+                log.pageSection.contains(trimmed, ignoreCase = true)
             matchesFilter && matchesQuery
         }
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList(),
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList(),
+        )
 
     val topConsumers: StateFlow<List<ConsumerStat>> = combine(
         repository.recentLogs,
         _consumerTab,
     ) { logs, tab ->
         TrafficBreakdownCalculator.build(logs, tab)
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList(),
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList(),
+        )
 
     val appTrafficSnapshot: StateFlow<AppTrafficSnapshot> = combine(
         _baselineUidBytes,
@@ -253,6 +261,10 @@ class StudioLiteViewModel(
             repository.setBlockAppPreview(enabled)
             _statusMessage.value = if (enabled) "App preview paused" else "App preview enabled"
         }
+    }
+
+    fun setShowSavedDataInUrlBar(enabled: Boolean) {
+        viewModelScope.launch { repository.setShowSavedDataInUrlBar(enabled) }
     }
 
     fun addDomainRule(domain: String, ruleType: RuleType) {

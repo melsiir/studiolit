@@ -3,7 +3,6 @@ package com.example.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Cached
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
@@ -65,6 +66,7 @@ import com.example.ui.components.Formatters
 import com.example.ui.components.IosActionRow
 import com.example.ui.components.IosGroupedCard
 import com.example.ui.components.IosInsetDivider
+import com.example.ui.components.IosOverlayHeader
 import com.example.ui.components.IosSectionHeader
 import com.example.ui.components.IosSegmentedControl
 import com.example.ui.components.IosToggleRow
@@ -83,37 +85,42 @@ fun SettingsScreen(
     onToggleMedia: (Boolean) -> Unit,
     onToggleFonts: (Boolean) -> Unit,
     onToggleAppPreview: (Boolean) -> Unit,
+    onToggleShowSavedInBar: (Boolean) -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
     onAddRule: (String, RuleType) -> Unit,
     onDeleteRule: (String) -> Unit,
     onClearCache: () -> Unit,
     onClearLogs: () -> Unit,
     onOpenShortcut: (String) -> Unit,
+    onBack: () -> Unit,
+    showDoneButton: Boolean = true,
+    backLabel: String = stringResource(R.string.action_done),
     modifier: Modifier = Modifier,
 ) {
     val ext = LocalStudioColors.current
     var newDomain by remember { mutableStateOf("") }
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentAlignment = Alignment.TopCenter,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        IosOverlayHeader(
+            title = stringResource(R.string.settings_title),
+            showDoneButton = showDoneButton,
+            onDone = onBack,
+            doneTestTag = "settings_done_button",
+            doneLabel = backLabel,
+        )
+
         LazyColumn(
             modifier = Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
                 .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         ) {
-            item {
-                Text(
-                    text = stringResource(R.string.settings_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
-                )
-            }
 
             // Data Saver Preset Selector
             item {
@@ -206,6 +213,17 @@ fun SettingsScreen(
                         checked = settings.darkMode,
                         onCheckedChange = onToggleDarkMode,
                         testTag = "toggle_dark_mode",
+                    )
+                    IosInsetDivider()
+                    IosToggleRow(
+                        title = stringResource(R.string.toggle_show_saved_bar_title),
+                        subtitle = stringResource(R.string.toggle_show_saved_bar_subtitle),
+                        icon = Icons.Rounded.DataUsage,
+                        iconTint = ext.savingsAccent,
+                        iconContainer = ext.savingsContainer,
+                        checked = settings.showSavedDataInUrlBar,
+                        onCheckedChange = onToggleShowSavedInBar,
+                        testTag = "toggle_show_saved_url_bar",
                     )
                 }
             }
@@ -381,7 +399,7 @@ fun SettingsScreen(
                     color = ext.textTertiary,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(20.dp).navigationBarsPadding())
             }
         }
     }

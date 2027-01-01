@@ -79,6 +79,8 @@ object FilterRules {
 
     private val heavyMediaExtensions = listOf(".mp4", ".webm", ".mov", ".m3u8", ".mpd", ".avi", ".mkv")
     private val fontExtensions = listOf(".woff2", ".woff", ".ttf", ".otf", ".eot")
+    private val imageExtensions = listOf(".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico")
+    private val previewImageExtensions = listOf(".png", ".jpg", ".jpeg", ".webp", ".gif")
     private val proxyableExtensions = listOf(
         ".js", ".mjs", ".css", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico",
         ".woff2", ".woff", ".ttf", ".otf",
@@ -194,7 +196,7 @@ object FilterRules {
             mime.contains("css") || clean.endsWith(".css") -> "CSS"
             mime.contains("font") || fontExtensions.any { clean.endsWith(it) } -> "FONT"
             mime.contains("video") || heavyMediaExtensions.any { clean.endsWith(it) } -> "VIDEO"
-            mime.contains("image") || listOf(".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico").any { clean.endsWith(it) } -> "IMG"
+            mime.contains("image") || imageExtensions.any { clean.endsWith(it) } -> "IMG"
             mime.contains("json") -> "JSON"
             mime.contains("html") -> "HTML"
             else -> "DATA"
@@ -206,7 +208,7 @@ object FilterRules {
         path.endsWith(".css") -> 32_768L
         heavyMediaExtensions.any { path.endsWith(it) } -> 1_048_576L
         fontExtensions.any { path.endsWith(it) } -> 65_536L
-        listOf(".png", ".jpg", ".jpeg", ".webp", ".gif").any { path.endsWith(it) } -> 98_304L
+        previewImageExtensions.any { path.endsWith(it) } -> 98_304L
         else -> 49_152L
     }
 

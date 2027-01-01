@@ -1,4 +1,4 @@
-// Displays the dedicated Google AI Studio WebView with Safari-inspired toolbar, live savings badge, shortcuts sheet, and offline card.
+// Full-bleed Google AI Studio WebView with floating Safari bottom capsule, scroll-collapse, Page Menu sheet, and file uploads.
 package com.example.ui.browser
 
 import android.content.Intent
@@ -17,9 +17,14 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,12 +34,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -49,41 +57,41 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -105,8 +113,9 @@ import com.example.ui.components.IosGroupedCard
 import com.example.ui.components.IosInsetDivider
 import com.example.ui.components.IosSegmentedControl
 import com.example.ui.components.IosToggleRow
-import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalStudioColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -123,15 +132,23 @@ fun BrowserScreen(
     onToggleAppPreview: (Boolean) -> Unit,
     onSelectSaverMode: (DataSaverMode) -> Unit,
     onOpenTrafficTab: () -> Unit,
+    onOpenSettingsTab: () -> Unit,
     onShortcutSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var webViewKey by remember { mutableIntStateOf(0) }
-    var showShortcuts by remember { mutableStateOf(false) }
+    var showPageMenu by remember { mutableStateOf(false) }
+    var isBarCollapsed by remember { mutableStateOf(false) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val ext = LocalStudioColors.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val imeInsets = WindowInsets.ime
+    val density = LocalDensity.current
+    val imeVisible by remember(imeInsets, density) {
+        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    }
 
     // Zero-permission SAF pickers for uploading reference files (PDFs, images, code, audio, video).
     val singleFileLauncher = rememberLauncherForActivityResult(
@@ -160,8 +177,8 @@ fun BrowserScreen(
         webViewRef?.let { StudioWebViewHelper.injectOptimizationScript(it, settings) }
     }
 
-    LaunchedEffect(showShortcuts) {
-        if (showShortcuts) {
+    LaunchedEffect(showPageMenu) {
+        if (showPageMenu) {
             webViewRef?.let { wv ->
                 StudioWebViewHelper.inspectPageHealth(wv) { info ->
                     onUpdateState { it.copy(pageHealthInfo = info) }
@@ -177,184 +194,56 @@ fun BrowserScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // Compact Safari-inspired top address + live savings bar
-        Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-            tonalElevation = 0.dp,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(
-                        onClick = { webViewRef?.goBack() },
-                        enabled = browserState.canGoBack,
-                        modifier = Modifier.testTag("browser_back_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-
-                    // Rounded URL + live saved counter pill
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.background)
-                            .border(
-                                width = 0.5.dp,
-                                color = ext.hairline.copy(alpha = if (ext.isDark) 0.5f else 0.7f),
-                                shape = RoundedCornerShape(14.dp),
-                            )
-                            .clickable { showShortcuts = true }
-                            .padding(start = 10.dp, end = 6.dp)
-                            .testTag("address_pill"),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = stringResource(R.string.cd_secure_lock),
-                            tint = ext.savingsAccent,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = Formatters.displayHost(browserState.currentUrl),
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable(onClick = onOpenTrafficTab)
-                                .testTag("live_savings_badge"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            StatusPill(
-                                text = if (summary.totalSavedBytes > 0L) {
-                                    "↓ ${Formatters.formatCompactBytes(summary.totalSavedBytes)}"
-                                } else {
-                                    settings.dataSaverMode.label
-                                },
-                                textColor = if (settings.dataSaverMode == DataSaverMode.OFF) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    ext.savingsAccent
-                                },
-                                containerColor = if (settings.dataSaverMode == DataSaverMode.OFF) {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                } else {
-                                    ext.savingsContainer
-                                },
-                                showDot = settings.dataSaverMode != DataSaverMode.OFF,
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onToggleDarkMode,
-                        modifier = Modifier.testTag("dark_mode_toggle_button"),
-                    ) {
-                        Icon(
-                            imageVector = if (settings.darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                            contentDescription = stringResource(R.string.action_dark_mode),
-                            tint = if (settings.darkMode) ext.warningAccent else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            if (browserState.isLoading) {
-                                webViewRef?.stopLoading()
-                            } else {
-                                onUpdateState { it.copy(hasError = false) }
-                                webViewRef?.reload()
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(if (settings.darkMode) Color(0xFF131314) else Color.White)
+            .statusBarsPadding(),
+    ) {
+        // Full-bleed WebView canvas
+        key(webViewKey) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        StudioWebViewHelper.configure(this, settings.darkMode)
+                        setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+                            val delta = scrollY - oldScrollY
+                            if (delta > 18 && scrollY > 120) {
+                                isBarCollapsed = true
+                            } else if (delta < -14 || scrollY <= 24) {
+                                isBarCollapsed = false
                             }
-                        },
-                        modifier = Modifier.testTag("browser_reload_button"),
-                    ) {
-                        Icon(
-                            imageVector = if (browserState.isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
-                            contentDescription = stringResource(
-                                if (browserState.isLoading) R.string.action_stop else R.string.action_reload,
-                            ),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-
-                // Subtle loading progress hairline
-                val animatedProgress by animateFloatAsState(
-                    targetValue = (browserState.progress / 100f).coerceIn(0f, 1f),
-                    label = "webview_progress",
-                )
-                if (browserState.isLoading && browserState.progress in 1..99) {
-                    LinearProgressIndicator(
-                        progress = { animatedProgress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = Color.Transparent,
-                    )
-                } else {
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = ext.hairline.copy(alpha = 0.45f),
-                    )
-                }
-            }
-        }
-
-        // Main WebView canvas + offline fallback overlay
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            key(webViewKey) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { context ->
-                        WebView(context).apply {
-                            StudioWebViewHelper.configure(this, settings.darkMode)
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                    onUpdateState { state ->
-                                        state.copy(
-                                            progress = newProgress,
-                                            isLoading = newProgress in 1..99,
-                                        )
+                        }
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                val loading = newProgress in 1..99
+                                onUpdateState { state ->
+                                    if (state.progress == newProgress && state.isLoading == loading) {
+                                        state
+                                    } else {
+                                        state.copy(progress = newProgress, isLoading = loading)
                                     }
                                 }
+                            }
 
-                                override fun onReceivedTitle(view: WebView?, title: String?) {
-                                    if (!title.isNullOrBlank()) {
-                                        onUpdateState { it.copy(pageTitle = title) }
-                                    }
+                            override fun onReceivedTitle(view: WebView?, title: String?) {
+                                if (!title.isNullOrBlank()) {
+                                    onUpdateState { it.copy(pageTitle = title) }
                                 }
+                            }
 
-                                override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                                    if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                                        val msg = consoleMessage.message().orEmpty().substringBefore('?').take(140)
-                                        if (msg.isNotBlank()) {
-                                            onUpdateState { state ->
-                                                state.copy(consoleErrors = (state.consoleErrors + msg).takeLast(6))
-                                            }
+                            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                                if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                                    val msg = consoleMessage.message().orEmpty().substringBefore('?').take(140)
+                                    if (msg.isNotBlank()) {
+                                        onUpdateState { state ->
+                                            state.copy(consoleErrors = (state.consoleErrors + msg).takeLast(6))
                                         }
                                     }
-                                    return super.onConsoleMessage(consoleMessage)
                                 }
+                                return super.onConsoleMessage(consoleMessage)
+                            }
 
                             override fun onShowFileChooser(
                                 webView: WebView?,
@@ -388,6 +277,7 @@ fun BrowserScreen(
                             ) = request?.let { proxyEngine.intercept(it) }
 
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                isBarCollapsed = false
                                 if (!url.isNullOrBlank()) {
                                     proxyEngine.activePageUrl = url
                                 }
@@ -416,13 +306,12 @@ fun BrowserScreen(
                                     )
                                 }
                                 view?.let {
-                                    CookieManager.getInstance().flush()
+                                    scope.launch(Dispatchers.IO) {
+                                        CookieManager.getInstance().flush()
+                                    }
                                     val latestSettings = proxyEngine.currentSettings
                                     StudioWebViewHelper.applyDarkMode(it, latestSettings.darkMode)
                                     StudioWebViewHelper.injectOptimizationScript(it, latestSettings)
-                                    StudioWebViewHelper.inspectPageHealth(it) { info ->
-                                        onUpdateState { state -> state.copy(pageHealthInfo = info) }
-                                    }
                                 }
                             }
 
@@ -491,82 +380,134 @@ fun BrowserScreen(
                     }
                 },
             )
-            }
+        }
 
-            // Offline / slow-network error state overlay
-            androidx.compose.animation.AnimatedVisibility(
-                visible = browserState.hasError,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier.fillMaxSize(),
+        // Razor-thin Safari loading hairline at top edge
+        val animatedProgress by animateFloatAsState(
+            targetValue = (browserState.progress / 100f).coerceIn(0f, 1f),
+            label = "webview_progress",
+        )
+        if (browserState.isLoading && browserState.progress in 1..99) {
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .align(Alignment.TopCenter),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = Color.Transparent,
+            )
+        }
+
+        // Offline / crash recovery overlay
+        AnimatedVisibility(
+            visible = browserState.hasError,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center,
+                Column(
+                    modifier = Modifier.widthIn(max = 420.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Column(
-                        modifier = Modifier.widthIn(max = 420.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                    Image(
+                        painter = painterResource(R.drawable.offline_shield_banner_1798780266435),
+                        contentDescription = stringResource(R.string.cd_offline_banner),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(168.dp)
+                            .clip(RoundedCornerShape(20.dp)),
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Text(
+                        text = stringResource(R.string.offline_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = browserState.errorMessage.ifBlank { stringResource(R.string.offline_subtitle) },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Button(
+                        onClick = {
+                            onUpdateState { it.copy(hasError = false, errorMessage = "", consoleErrors = emptyList()) }
+                            if (webViewRef == null) {
+                                webViewKey++
+                            } else {
+                                webViewRef?.reload()
+                            }
+                        },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("offline_retry_button"),
                     ) {
-                        Image(
-                            painter = painterResource(R.drawable.offline_shield_banner_1798780266435),
-                            contentDescription = stringResource(R.string.cd_offline_banner),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(168.dp)
-                                .clip(RoundedCornerShape(20.dp)),
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
                         )
-                        Spacer(Modifier.height(20.dp))
-                        Text(
-                            text = stringResource(R.string.offline_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = browserState.errorMessage.ifBlank { stringResource(R.string.offline_subtitle) },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                        Spacer(Modifier.height(20.dp))
-                        Button(
-                            onClick = {
-                                onUpdateState { it.copy(hasError = false, errorMessage = "", consoleErrors = emptyList()) }
-                                if (webViewRef == null) {
-                                    webViewKey++
-                                } else {
-                                    webViewRef?.reload()
-                                }
-                            },
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("offline_retry_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(text = stringResource(R.string.action_retry))
-                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(text = stringResource(R.string.action_retry))
                     }
                 }
             }
         }
+
+        // Floating Safari translucent bottom capsule (auto-hides while typing)
+        AnimatedVisibility(
+            visible = !imeVisible,
+            enter = fadeIn() + slideInVertically(
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy),
+                initialOffsetY = { it },
+            ),
+            exit = fadeOut() + slideOutVertically(
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy),
+                targetOffsetY = { it },
+            ),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            SafariBottomBar(
+                host = Formatters.displayHost(browserState.currentUrl),
+                savedBytes = summary.totalSavedBytes,
+                showSavedBadge = settings.showSavedDataInUrlBar,
+                saverMode = settings.dataSaverMode,
+                canGoBack = browserState.canGoBack,
+                isLoading = browserState.isLoading,
+                isCollapsed = isBarCollapsed,
+                onBack = { webViewRef?.goBack() },
+                onReloadOrStop = {
+                    if (browserState.isLoading) {
+                        webViewRef?.stopLoading()
+                    } else {
+                        onUpdateState { it.copy(hasError = false) }
+                        webViewRef?.reload()
+                    }
+                },
+                onOpenPageMenu = { showPageMenu = true },
+                onOpenTraffic = onOpenTrafficTab,
+                onExpand = { isBarCollapsed = false },
+            )
+        }
     }
 
-    // AI Studio quick shortcuts & saver sheet
-    if (showShortcuts) {
+    // Safari-inspired Page Menu bottom sheet
+    if (showPageMenu) {
         ModalBottomSheet(
-            onDismissRequest = { showShortcuts = false },
+            onDismissRequest = { showPageMenu = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.background,
         ) {
@@ -577,34 +518,65 @@ fun BrowserScreen(
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 28.dp),
             ) {
+                Text(
+                    text = Formatters.displayHost(browserState.currentUrl),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                Spacer(Modifier.height(14.dp))
+
+                // Minimalist Safari top action tiles
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        text = "AI Studio Quick Bar",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
+                    QuickTileButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        label = "Back",
+                        enabled = browserState.canGoBack,
+                        onClick = {
+                            webViewRef?.goBack()
+                            showPageMenu = false
+                        },
+                        modifier = Modifier.weight(1f),
+                        testTag = "sheet_back_button",
                     )
-                    Row {
-                        IconButton(
-                            onClick = {
-                                webViewRef?.goForward()
-                                showShortcuts = false
-                            },
-                            enabled = browserState.canGoForward,
-                            modifier = Modifier.testTag("sheet_forward_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = stringResource(R.string.action_forward),
-                            )
-                        }
-                    }
+                    QuickTileButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                        label = "Forward",
+                        enabled = browserState.canGoForward,
+                        onClick = {
+                            webViewRef?.goForward()
+                            showPageMenu = false
+                        },
+                        modifier = Modifier.weight(1f),
+                        testTag = "sheet_forward_button",
+                    )
+                    QuickTileButton(
+                        icon = if (settings.darkMode) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                        label = if (settings.darkMode) "Light" else "Dark",
+                        enabled = true,
+                        tint = if (settings.darkMode) ext.warningAccent else MaterialTheme.colorScheme.onSurface,
+                        onClick = onToggleDarkMode,
+                        modifier = Modifier.weight(1f),
+                        testTag = "dark_mode_toggle_button",
+                    )
+                    QuickTileButton(
+                        icon = Icons.Rounded.Refresh,
+                        label = "Reload",
+                        enabled = true,
+                        onClick = {
+                            showPageMenu = false
+                            onUpdateState { it.copy(hasError = false) }
+                            webViewRef?.reload()
+                        },
+                        modifier = Modifier.weight(1f),
+                        testTag = "sheet_reload_button",
+                    )
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
                 IosSegmentedControl(
                     options = DataSaverMode.entries,
                     selected = settings.dataSaverMode,
@@ -620,7 +592,48 @@ fun BrowserScreen(
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
+                IosGroupedCard {
+                    IosActionRow(
+                        title = "Privacy & Traffic Report",
+                        subtitle = "${summary.blockedCount} blocked • ${summary.cachedCount} cache hits",
+                        trailingText = Formatters.formatBytes(summary.totalSavedBytes),
+                        icon = Icons.Rounded.Shield,
+                        iconTint = ext.savingsAccent,
+                        iconContainer = ext.savingsContainer,
+                        onClick = {
+                            showPageMenu = false
+                            onOpenTrafficTab()
+                        },
+                        testTag = "sheet_open_traffic",
+                    )
+                    IosInsetDivider()
+                    IosToggleRow(
+                        title = stringResource(R.string.toggle_app_preview_title),
+                        subtitle = stringResource(R.string.toggle_app_preview_subtitle),
+                        icon = Icons.Rounded.VisibilityOff,
+                        iconTint = ext.blockedAccent,
+                        iconContainer = ext.blockedContainer,
+                        checked = settings.blockAppPreview,
+                        onCheckedChange = onToggleAppPreview,
+                        testTag = "sheet_toggle_app_preview",
+                    )
+                    IosInsetDivider()
+                    IosActionRow(
+                        title = "Optimization Settings",
+                        subtitle = "Rules, cache, fonts & media controls",
+                        icon = Icons.Rounded.Tune,
+                        iconTint = MaterialTheme.colorScheme.onSurface,
+                        iconContainer = MaterialTheme.colorScheme.surfaceVariant,
+                        onClick = {
+                            showPageMenu = false
+                            onOpenSettingsTab()
+                        },
+                        testTag = "sheet_open_settings",
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
                 IosGroupedCard {
                     AiStudioShortcuts.items.forEachIndexed { index, shortcut ->
                         val icon = when (shortcut.id) {
@@ -637,7 +650,7 @@ fun BrowserScreen(
                             iconTint = MaterialTheme.colorScheme.primary,
                             iconContainer = MaterialTheme.colorScheme.primaryContainer,
                             onClick = {
-                                showShortcuts = false
+                                showPageMenu = false
                                 onShortcutSelected(shortcut.url)
                             },
                             testTag = "shortcut_${shortcut.id}",
@@ -650,17 +663,6 @@ fun BrowserScreen(
 
                 Spacer(Modifier.height(12.dp))
                 IosGroupedCard {
-                    IosToggleRow(
-                        title = stringResource(R.string.toggle_app_preview_title),
-                        subtitle = stringResource(R.string.toggle_app_preview_subtitle),
-                        icon = Icons.Rounded.VisibilityOff,
-                        iconTint = ext.blockedAccent,
-                        iconContainer = ext.blockedContainer,
-                        checked = settings.blockAppPreview,
-                        onCheckedChange = onToggleAppPreview,
-                        testTag = "sheet_toggle_app_preview",
-                    )
-                    IosInsetDivider()
                     IosActionRow(
                         title = "Clear WebView Cache & Reload",
                         subtitle = "Fixes blank pages after toggling Data Saver",
@@ -668,8 +670,10 @@ fun BrowserScreen(
                         iconTint = ext.cacheAccent,
                         iconContainer = ext.cacheContainer,
                         onClick = {
-                            showShortcuts = false
-                            proxyEngine.clearCache()
+                            showPageMenu = false
+                            scope.launch(Dispatchers.IO) {
+                                proxyEngine.clearCache()
+                            }
                             webViewRef?.clearCache(true)
                             onUpdateState { it.copy(hasError = false, consoleErrors = emptyList()) }
                             webViewRef?.reload()
@@ -684,7 +688,7 @@ fun BrowserScreen(
                         iconTint = MaterialTheme.colorScheme.primary,
                         iconContainer = MaterialTheme.colorScheme.primaryContainer,
                         onClick = {
-                            showShortcuts = false
+                            showPageMenu = false
                             val safeUri = runCatching { Uri.parse(browserState.currentUrl) }.getOrNull()
                             if (safeUri != null && (safeUri.scheme == "https" || safeUri.scheme == "http")) {
                                 runCatching {
@@ -693,20 +697,6 @@ fun BrowserScreen(
                             }
                         },
                         testTag = "sheet_open_external_browser",
-                    )
-                    IosInsetDivider()
-                    IosActionRow(
-                        title = "Live Traffic & Savings",
-                        subtitle = "${summary.blockedCount} blocked • ${summary.cachedCount} cache hits",
-                        trailingText = Formatters.formatBytes(summary.totalSavedBytes),
-                        icon = Icons.Rounded.Shield,
-                        iconTint = ext.savingsAccent,
-                        iconContainer = ext.savingsContainer,
-                        onClick = {
-                            showShortcuts = false
-                            onOpenTrafficTab()
-                        },
-                        testTag = "sheet_open_traffic",
                     )
                 }
 
@@ -760,6 +750,49 @@ fun BrowserScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QuickTileButton(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    testTag: String,
+) {
+    val ext = LocalStudioColors.current
+    Column(
+        modifier = modifier
+            .heightIn(min = 64.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .border(
+                width = 0.5.dp,
+                color = ext.hairline.copy(alpha = if (ext.isDark) 0.5f else 0.7f),
+                shape = RoundedCornerShape(14.dp),
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 10.dp)
+            .testTag(testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (enabled) tint else ext.textTertiary.copy(alpha = 0.45f),
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else ext.textTertiary.copy(alpha = 0.55f),
+            maxLines = 1,
+        )
     }
 }
 

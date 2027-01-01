@@ -6,7 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -67,6 +68,7 @@ import com.example.ui.components.Formatters
 import com.example.ui.components.IosGroupedCard
 import com.example.ui.components.IosIconBadge
 import com.example.ui.components.IosInsetDivider
+import com.example.ui.components.IosOverlayHeader
 import com.example.ui.components.MetricTile
 import com.example.ui.components.SavingsGauge
 import com.example.ui.components.StatusPill
@@ -90,49 +92,56 @@ fun TrafficScreen(
     onInspectLog: (TrafficLogEntity?) -> Unit,
     onAddDomainRule: (String, RuleType) -> Unit,
     onClearLogs: () -> Unit,
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
+    showDoneButton: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val ext = LocalStudioColors.current
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
-        contentAlignment = Alignment.TopCenter,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        IosOverlayHeader(
+            title = stringResource(R.string.traffic_title),
+            showDoneButton = showDoneButton,
+            onDone = onBack,
+            doneTestTag = "traffic_done_button",
+            actions = {
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("traffic_open_settings_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = stringResource(R.string.action_open_settings),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(
+                    onClick = onClearLogs,
+                    enabled = summary.totalRequests > 0,
+                    modifier = Modifier.testTag("clear_logs_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteSweep,
+                        contentDescription = stringResource(R.string.action_clear_logs),
+                        tint = if (summary.totalRequests > 0) ext.blockedAccent else ext.textTertiary,
+                    )
+                }
+            },
+        )
+
         LazyColumn(
             modifier = Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
                 .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            // Header
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.traffic_title),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                    )
-                    IconButton(
-                        onClick = onClearLogs,
-                        enabled = summary.totalRequests > 0,
-                        modifier = Modifier.testTag("clear_logs_button"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteSweep,
-                            contentDescription = stringResource(R.string.action_clear_logs),
-                            tint = if (summary.totalRequests > 0) ext.blockedAccent else ext.textTertiary,
-                        )
-                    }
-                }
-            }
 
             // Hero Gauge Card
             item {
@@ -381,9 +390,9 @@ fun TrafficScreen(
                         }
                     }
                 }
-                item {
-                    Spacer(Modifier.height(20.dp))
-                }
+            }
+            item {
+                Spacer(Modifier.height(20.dp).navigationBarsPadding())
             }
         }
     }

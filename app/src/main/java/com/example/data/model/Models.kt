@@ -66,6 +66,7 @@ data class AppSettings(
     val blockHeavyMedia: Boolean = false,
     val blockNonEssentialFonts: Boolean = false,
     val blockAppPreview: Boolean = false,
+    val showSavedDataInUrlBar: Boolean = true,
 )
 
 data class TrafficSummary(

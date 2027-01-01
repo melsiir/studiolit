@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,7 +50,9 @@ fun TopConsumersCard(
     modifier: Modifier = Modifier,
 ) {
     val ext = LocalStudioColors.current
-    val maxBytes = items.maxOfOrNull { maxOf(it.transferredBytes, it.savedBytes) }?.coerceAtLeast(1L) ?: 1L
+    val maxBytes = remember(items) {
+        items.maxOfOrNull { maxOf(it.transferredBytes, it.savedBytes) }?.coerceAtLeast(1L) ?: 1L
+    }
 
     IosGroupedCard(modifier = modifier) {
         Column(modifier = Modifier.padding(14.dp)) {

@@ -42,6 +42,9 @@ interface StudioLiteDao {
     @Insert
     suspend fun insertLog(log: TrafficLogEntity)
 
+    @Insert
+    suspend fun insertLogs(logs: List<TrafficLogEntity>)
+
     @Query("DELETE FROM traffic_logs WHERE id NOT IN (SELECT id FROM traffic_logs ORDER BY timestamp DESC LIMIT 500)")
     suspend fun trimLogs()
 
