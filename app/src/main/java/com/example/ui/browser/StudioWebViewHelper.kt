@@ -38,6 +38,7 @@ object StudioWebViewHelper {
                 .replace("; wv", "")
                 .replace(Regex("Version/\\d+\\.\\d+ "), "")
         }
+        webView.setBackgroundColor(android.graphics.Color.TRANSPARENT)
         webView.isVerticalScrollBarEnabled = false
         webView.isHorizontalScrollBarEnabled = false
     }
@@ -50,23 +51,24 @@ object StudioWebViewHelper {
         val js = if (darkMode) {
             """
             (function() {
-              var id = 'studiolite-dark-style';
-              var el = document.getElementById(id);
-              if (!el) {
-                el = document.createElement('style');
-                el.id = id;
-                el.textContent = 'html { color-scheme: dark !important; } ' +
-                  'body { filter: brightness(0.92); } ' +
-                  'img, video, canvas { filter: brightness(0.96); }';
-                (document.head || document.documentElement).appendChild(el);
-              }
+              try {
+                var id = 'studiolite-dark-style';
+                if (!document.getElementById(id)) {
+                  var el = document.createElement('style');
+                  el.id = id;
+                  el.textContent = 'html { color-scheme: dark !important; }';
+                  (document.head || document.documentElement).appendChild(el);
+                }
+              } catch (e) {}
             })();
             """.trimIndent()
         } else {
             """
             (function() {
-              var el = document.getElementById('studiolite-dark-style');
-              if (el) el.remove();
+              try {
+                var el = document.getElementById('studiolite-dark-style');
+                if (el) el.remove();
+              } catch (e) {}
             })();
             """.trimIndent()
         }
@@ -97,13 +99,15 @@ object StudioWebViewHelper {
         }
         val js = """
             (function() {
-              document.querySelectorAll('img:not([loading])').forEach(function(img) {
-                img.setAttribute('loading', 'lazy');
-                img.setAttribute('decoding', 'async');
-              });
-              $disableVideos
-              $reduceMotion
-              $togglePreviews
+              try {
+                document.querySelectorAll('img:not([loading])').forEach(function(img) {
+                  img.setAttribute('loading', 'lazy');
+                  img.setAttribute('decoding', 'async');
+                });
+                $disableVideos
+                $reduceMotion
+                $togglePreviews
+              } catch (e) {}
             })();
         """.trimIndent()
         webView.evaluateJavascript(js, null)

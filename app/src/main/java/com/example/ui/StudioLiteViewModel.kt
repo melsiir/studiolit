@@ -37,6 +37,7 @@ data class BrowserUiState(
     val canGoForward: Boolean = false,
     val hasError: Boolean = false,
     val errorMessage: String = "",
+    val consoleErrors: List<String> = emptyList(),
 )
 
 class StudioLiteViewModel(

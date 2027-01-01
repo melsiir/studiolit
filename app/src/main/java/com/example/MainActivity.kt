@@ -130,7 +130,7 @@ private fun StudioLiteApp(viewModel: StudioLiteViewModel) {
                     onShortcutSelected = viewModel::openShortcut,
                     modifier = Modifier
                         .fillMaxSize()
-                        .alpha(if (selectedTab == AppTab.BROWSE) 1f else 0f)
+                        .then(if (selectedTab != AppTab.BROWSE) Modifier.alpha(0f) else Modifier)
                         .zIndex(if (selectedTab == AppTab.BROWSE) 1f else 0f),
                 )
 

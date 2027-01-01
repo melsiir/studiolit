@@ -49,6 +49,20 @@ class TrafficProxyEngine(
         "sid", "cookie", "credential", "x-goog-signature", "x-amz-signature",
     )
 
+    private val hopByHopResponseHeaders = setOf(
+        "content-encoding",
+        "content-length",
+        "transfer-encoding",
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "te",
+        "trailer",
+        "upgrade",
+        "set-cookie",
+    )
+
     // Redirect-safe CookieJar: OkHttp resolves cookies per-hop for the target host and skips public CDNs.
     private val safeCookieJar = object : CookieJar {
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) = Unit
@@ -59,7 +73,7 @@ class TrafficProxyEngine(
             val raw = CookieManager.getInstance().getCookie(url.toString()) ?: return emptyList()
             if (raw.isBlank()) return emptyList()
             return raw.split(';')
-                .mapNotNull { Cookie.parse(url, it.trim()) }
+                .mapNotNull { runCatching { Cookie.parse(url, it.trim()) }.getOrNull() }
         }
     }
 
@@ -155,7 +169,9 @@ class TrafficProxyEngine(
                 if (key.equals("Origin", true) ||
                     key.equals("Referer", true) ||
                     key.equals("Accept", true) ||
-                    key.equals("User-Agent", true)
+                    key.equals("Accept-Language", true) ||
+                    key.equals("User-Agent", true) ||
+                    key.startsWith("Sec-Fetch-", ignoreCase = true)
                 ) {
                     builder.header(key, value)
                 }
@@ -170,22 +186,28 @@ class TrafficProxyEngine(
 
             val contentTypeHeader = response.header("Content-Type") ?: "application/octet-stream"
             val mimeType = contentTypeHeader.substringBefore(';').trim().ifEmpty { "application/octet-stream" }
-            val charset = contentTypeHeader.substringAfter("charset=", "").substringBefore(';').trim()
-                .ifEmpty { "utf-8" }
+            val isBinary = mimeType.startsWith("image/") ||
+                mimeType.startsWith("font/") ||
+                mimeType.startsWith("video/") ||
+                mimeType.startsWith("audio/") ||
+                mimeType == "application/octet-stream" ||
+                mimeType == "application/wasm"
+            val charset = if (isBinary) {
+                null
+            } else {
+                contentTypeHeader.substringAfter("charset=", "").substringBefore(';').trim()
+                    .ifEmpty { "utf-8" }
+            }
             val fromCache = response.cacheResponse != null && response.networkResponse == null
             val statusCode = response.code
             val resourceType = FilterRules.detectResourceType(urlString, mimeType)
 
+            // Preserve all non-hop-by-hop headers (including CORP, CORS, Vary, X-Content-Type-Options).
             val responseHeaders = mutableMapOf<String, String>()
-            listOf(
-                "Access-Control-Allow-Origin",
-                "Access-Control-Allow-Credentials",
-                "Access-Control-Allow-Methods",
-                "Access-Control-Allow-Headers",
-                "Cache-Control",
-                "ETag",
-            ).forEach { headerName ->
-                response.header(headerName)?.let { responseHeaders[headerName] = it }
+            response.headers.names().forEach { headerName ->
+                if (!hopByHopResponseHeaders.contains(headerName.lowercase())) {
+                    response.header(headerName)?.let { responseHeaders[headerName] = it }
+                }
             }
 
             val countingStream = CountingInputStream(body.byteStream()) { decodedBytes ->

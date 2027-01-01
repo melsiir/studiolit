@@ -3,10 +3,13 @@ package com.example.ui.browser
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.webkit.ConsoleMessage
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -41,6 +44,7 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Home
@@ -64,6 +68,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -115,6 +121,7 @@ fun BrowserScreen(
     modifier: Modifier = Modifier,
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var webViewKey by remember { mutableIntStateOf(0) }
     var showShortcuts by remember { mutableStateOf(false) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val ext = LocalStudioColors.current
@@ -298,26 +305,39 @@ fun BrowserScreen(
 
         // Main WebView canvas + offline fallback overlay
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(
-                modifier = Modifier.fillMaxSize(),
-                factory = { context ->
-                    WebView(context).apply {
-                        StudioWebViewHelper.configure(this)
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                onUpdateState { state ->
-                                    state.copy(
-                                        progress = newProgress,
-                                        isLoading = newProgress in 1..99,
-                                    )
+            key(webViewKey) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { context ->
+                        WebView(context).apply {
+                            StudioWebViewHelper.configure(this)
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    onUpdateState { state ->
+                                        state.copy(
+                                            progress = newProgress,
+                                            isLoading = newProgress in 1..99,
+                                        )
+                                    }
                                 }
-                            }
 
-                            override fun onReceivedTitle(view: WebView?, title: String?) {
-                                if (!title.isNullOrBlank()) {
-                                    onUpdateState { it.copy(pageTitle = title) }
+                                override fun onReceivedTitle(view: WebView?, title: String?) {
+                                    if (!title.isNullOrBlank()) {
+                                        onUpdateState { it.copy(pageTitle = title) }
+                                    }
                                 }
-                            }
+
+                                override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                                    if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                                        val msg = consoleMessage.message().orEmpty().substringBefore('?').take(140)
+                                        if (msg.isNotBlank()) {
+                                            onUpdateState { state ->
+                                                state.copy(consoleErrors = (state.consoleErrors + msg).takeLast(6))
+                                            }
+                                        }
+                                    }
+                                    return super.onConsoleMessage(consoleMessage)
+                                }
 
                             override fun onShowFileChooser(
                                 webView: WebView?,
@@ -401,6 +421,42 @@ fun BrowserScreen(
                                 }
                             }
 
+                            override fun onReceivedHttpError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                errorResponse: WebResourceResponse?,
+                            ) {
+                                if (request?.isForMainFrame == true && (errorResponse?.statusCode ?: 0) >= 400) {
+                                    onUpdateState { state ->
+                                        state.copy(
+                                            isLoading = false,
+                                            hasError = true,
+                                            errorMessage = "HTTP ${errorResponse?.statusCode}: ${errorResponse?.reasonPhrase.orEmpty()}",
+                                        )
+                                    }
+                                }
+                            }
+
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: RenderProcessGoneDetail?,
+                            ): Boolean {
+                                val reason = if (detail?.didCrash() == true) {
+                                    "WebView crashed while rendering Google AI Studio. Tap Retry to reload."
+                                } else {
+                                    "WebView was paused due to low memory. Tap Retry to reload."
+                                }
+                                webViewRef = null
+                                onUpdateState { state ->
+                                    state.copy(
+                                        isLoading = false,
+                                        hasError = true,
+                                        errorMessage = reason,
+                                    )
+                                }
+                                return true
+                            }
+
                             override fun shouldOverrideUrlLoading(
                                 view: WebView?,
                                 request: WebResourceRequest?,
@@ -409,11 +465,12 @@ fun BrowserScreen(
                                 return scheme != "http" && scheme != "https"
                             }
                         }
-                        loadUrl(AiStudioShortcuts.HOME_URL)
+                        loadUrl(browserState.currentUrl.ifBlank { AiStudioShortcuts.HOME_URL })
                         webViewRef = this
                     }
                 },
             )
+            }
 
             // Offline / slow-network error state overlay
             androidx.compose.animation.AnimatedVisibility(
@@ -458,8 +515,12 @@ fun BrowserScreen(
                         Spacer(Modifier.height(20.dp))
                         Button(
                             onClick = {
-                                onUpdateState { it.copy(hasError = false) }
-                                webViewRef?.reload()
+                                onUpdateState { it.copy(hasError = false, errorMessage = "", consoleErrors = emptyList()) }
+                                if (webViewRef == null) {
+                                    webViewKey++
+                                } else {
+                                    webViewRef?.reload()
+                                }
                             },
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
@@ -579,6 +640,22 @@ fun BrowserScreen(
                     )
                     IosInsetDivider()
                     IosActionRow(
+                        title = "Clear WebView Cache & Reload",
+                        subtitle = "Fixes blank pages after toggling Data Saver",
+                        icon = Icons.Rounded.CleaningServices,
+                        iconTint = ext.cacheAccent,
+                        iconContainer = ext.cacheContainer,
+                        onClick = {
+                            showShortcuts = false
+                            proxyEngine.clearCache()
+                            webViewRef?.clearCache(true)
+                            onUpdateState { it.copy(hasError = false, consoleErrors = emptyList()) }
+                            webViewRef?.reload()
+                        },
+                        testTag = "sheet_clear_webview_cache",
+                    )
+                    IosInsetDivider()
+                    IosActionRow(
                         title = "Live Traffic & Savings",
                         subtitle = "${summary.blockedCount} blocked • ${summary.cachedCount} cache hits",
                         trailingText = Formatters.formatBytes(summary.totalSavedBytes),
@@ -591,6 +668,29 @@ fun BrowserScreen(
                         },
                         testTag = "sheet_open_traffic",
                     )
+                }
+
+                if (browserState.consoleErrors.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    IosGroupedCard {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = "Recent Page Errors (${browserState.consoleErrors.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = ext.blockedAccent,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            browserState.consoleErrors.forEach { err ->
+                                Text(
+                                    text = "• $err",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
